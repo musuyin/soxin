@@ -1,0 +1,14 @@
+{
+  "id": "/",
+  "name": "SoXin",
+  "short_name": "SoXin",
+  "start_url": "/#chat",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f8f9f7",
+  "theme_color": "#25372d",
+  "icons": [
+    { "src": "/soxin-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/soxin-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

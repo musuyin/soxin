@@ -1,0 +1,51 @@
+import org.gradle.process.ExecOperations
+
+plugins { id 'com.android.application' version '9.1.0' }
+android {
+    namespace 'app.soxin.mobile'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'app.soxin.mobile'
+        minSdk 28
+        targetSdk 35
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+        versionCode 2
+        versionName '0.1.1'
+    }
+}
+dependencies {
+    implementation 'androidx.work:work-runtime:2.10.1'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+}
+
+abstract class PreparePayload extends DefaultTask {
+    @Internal
+    abstract DirectoryProperty getSourceDirectory()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDirectory()
+
+    @Inject
+    abstract ExecOperations getExecOperations()
+
+    @TaskAction
+    void prepare() {
+        execOperations.exec {
+            workingDir sourceDirectory.get().asFile
+            commandLine 'python', 'scripts/termux/package.py', outputDirectory.get().asFile
+        }
+    }
+}
+
+def payload = tasks.register('preparePayload', PreparePayload) {
+    sourceDirectory.set(rootProject.layout.projectDirectory.dir('..'))
+    outputDirectory.set(layout.buildDirectory.dir('generated/soxinPayload'))
+    // Always build from the current Dashboard sources and installed dependencies.
+    outputs.upToDateWhen { false }
+}
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.sources.assets.addGeneratedSourceDirectory(payload) { it.outputDirectory }
+    }
+}

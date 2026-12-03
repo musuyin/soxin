@@ -1,0 +1,188 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:soxin/models.dart';
+import 'package:soxin/records.dart';
+import 'package:soxin/store.dart';
+import 'package:soxin/turns.dart';
+
+class FixtureModels implements ModelProvider {
+  final models = <String>[];
+  bool offline = false;
+  bool sawPhoto = false;
+  bool recalled = false;
+
+  @override
+  Future<String> complete(
+    String model,
+    String instructions,
+    List<ModelMessage> messages, {
+    bool json = false,
+  }) async {
+    if (offline) throw StateError('Offline');
+    models.add(model);
+    if (instructions.startsWith('Plan')) {
+      if (!messages.last.text.contains('recall')) return '{"queries":[]}';
+      final today = dayKey(DateTime.now());
+      return jsonEncode({
+        'queries': [
+          {'kind': 'meal', 'from': today, 'to': today},
+        ],
+      });
+    }
+    if (instructions.startsWith('Extract')) {
+      if (messages.last.image == null) return '{"proposals":[]}';
+      final today = dayKey(DateTime.now());
+      return jsonEncode({
+        'proposals': [
+          {
+            'kind': 'meal',
+            'day': today,
+            'fields': {
+              'slot': 'dinner',
+              'note': 'Synthetic soup',
+              'kcal': 80,
+              'estimated': true,
+            },
+          },
+        ],
+      });
+    }
+    sawPhoto =
+        sawPhoto ||
+        messages.last.image?.startsWith('data:image/png;base64,') == true;
+    recalled = recalled || instructions.contains('Synthetic soup');
+    return 'Fixture reply';
+  }
+}
+
+void main() {
+  test('photo retry, confirmation and new conversation recall', () async {
+    final store = Store(NativeDatabase.memory());
+    addTearDown(store.close);
+    final fixture = FixtureModels()..offline = true;
+    final coordinator = Turns(store, (_) async => fixture);
+    final first = await store.createConversation('Synthetic');
+    final settings = jsonEncode({
+      ...const ModelSettings.defaults().values,
+      'chat_model': 'chat-fixture',
+      'memory_model': 'memory-fixture',
+    });
+    await store.addTurn(
+      'meal',
+      first,
+      'Record this',
+      settings,
+      photo: Uint8List.fromList([1, 2, 3]),
+      mime: 'image/png',
+    );
+    await coordinator.run('meal');
+    expect((await store.turn('meal'))['error'], 'Offline');
+    fixture.offline = false;
+    await coordinator.run('meal');
+    expect(fixture.models, [
+      'memory-fixture',
+      'chat-fixture',
+      'memory-fixture',
+    ]);
+    expect(fixture.sawPhoto, true);
+    expect(await store.entries(), isEmpty);
+    await store.decide('meal', accept: true);
+    await store.decide('meal', accept: true);
+    await coordinator.run('meal');
+    expect(await store.entries(), hasLength(1));
+
+    final second = await store.createConversation('Recall');
+    await store.addTurn('recall', second, 'recall the meal', settings);
+    await coordinator.run('recall');
+    expect((await store.turn('recall'))['reply'], 'Fixture reply');
+    expect(fixture.recalled, true);
+  });
+
+  test(
+    'model proposal rechecks the revision before applying the batch',
+    () async {
+      final store = Store(NativeDatabase.memory());
+      addTearDown(store.close);
+      const value = Entry('water', 'water', '2026-10-01', {'ml': 200});
+      await store.saveEntry(value);
+      final first = await store.createConversation('Synthetic');
+      await store.addTurn('draft', first, 'Update water', '{}');
+      await store.finishTurn('draft', 'Suggested edit', [
+        const Entry('water', 'water', '2026-10-01', {'ml': 300}, revision: 1),
+      ]);
+      await store.saveEntry(
+        const Entry('water', 'water', '2026-10-01', {'ml': 250}, revision: 1),
+      );
+      await expectLater(store.decide('draft', accept: true), throwsStateError);
+      expect((await store.entry('water'))!.fields['ml'], 250);
+      expect((await store.turn('draft'))['decision'], isNull);
+    },
+  );
+
+  test(
+    'provider uses the configured HTTPS protocol and encodes image input',
+    () async {
+      for (final settings in [
+        const ModelSettings.defaults(),
+        const ModelSettings(
+          ApiKind.compatible,
+          'https://api.example.test/v1',
+          'example',
+          'memory',
+          true,
+        ),
+      ]) {
+        final isDeepSeek = settings.kind == ApiKind.deepseek;
+        final client = MockClient((request) async {
+          expect(
+            request.url.path,
+            isDeepSeek ? '/responses' : '/v1/chat/completions',
+          );
+          expect(request.headers['Authorization'], 'Bearer fixture');
+          expect(request.followRedirects, false);
+          final body = jsonDecode(request.body);
+          expect(body['model'], settings.chatModel);
+          final messages = body[isDeepSeek ? 'input' : 'messages'] as List;
+          expect(
+            messages.last['content'][1]['type'],
+            isDeepSeek ? 'input_image' : 'image_url',
+          );
+          return http.Response(
+            jsonEncode(
+              isDeepSeek
+                  ? {
+                      'status': 'completed',
+                      'output': [
+                        {
+                          'type': 'message',
+                          'content': [
+                            {'type': 'output_text', 'text': 'OK'},
+                          ],
+                        },
+                      ],
+                    }
+                  : {
+                      'choices': [
+                        {
+                          'message': {'content': 'OK'},
+                        },
+                      ],
+                    },
+            ),
+            200,
+          );
+        });
+        final output = await ModelApi(settings, 'fixture', client: client)
+            .complete(settings.chatModel, 'fixture', [
+              (role: 'user', text: 'Test', image: 'data:image/png;base64,AQID'),
+            ]);
+        expect(output, 'OK');
+      }
+    },
+  );
+}

@@ -1,0 +1,336 @@
+const meals = {
+  'breakfast': '早餐',
+  'lunch': '午餐',
+  'dinner': '晚餐',
+  'late_night': '夜宵',
+  'snack': '加餐',
+};
+
+const bodyMetrics = {
+  'height': '身高',
+  'weight': '体重',
+  'chest': '胸围',
+  'waist': '腰围',
+  'hips': '臀围',
+  'arm': '上臂围',
+  'thigh': '大腿围',
+};
+
+const recordNames = {
+  'meal': '餐食',
+  'water': '饮水',
+  'sleep': '睡眠',
+  'body': '身体测量',
+  'period': '经期',
+  'finance': '账目',
+  'profile': '个人资料',
+  'workout': '运动',
+  'activity': '活动',
+};
+
+const currencies = {
+  'CNY': 2,
+  'USD': 2,
+  'EUR': 2,
+  'HKD': 2,
+  'TWD': 2,
+  'JPY': 0,
+  'GBP': 2,
+  'AUD': 2,
+  'CAD': 2,
+  'CHF': 2,
+  'KRW': 0,
+  'SGD': 2,
+  'MOP': 2,
+  'NZD': 2,
+  'MYR': 2,
+  'THB': 2,
+  'INR': 2,
+  'KWD': 3,
+  'BHD': 3,
+  'BIF': 0,
+  'CLP': 0,
+  'DJF': 0,
+  'GNF': 0,
+  'ISK': 0,
+  'KMF': 0,
+  'PYG': 0,
+  'RWF': 0,
+  'UGX': 0,
+  'VND': 0,
+  'VUV': 0,
+  'XAF': 0,
+  'XOF': 0,
+  'XPF': 0,
+  'IQD': 3,
+  'JOD': 3,
+  'LYD': 3,
+  'OMR': 3,
+  'TND': 3,
+  'CLF': 4,
+  'UYW': 4,
+};
+
+String dayKey(DateTime date) =>
+    '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+
+DateTime parseDay(String value) {
+  final date = DateTime.tryParse(value);
+  if (date == null || date.year < 1 || dayKey(date) != value) {
+    throw const FormatException('日期应为有效的 YYYY-MM-DD');
+  }
+  return date;
+}
+
+DateTime shiftDay(DateTime date, int days) =>
+    DateTime(date.year, date.month, date.day + days);
+
+String monthKey(DateTime date) => dayKey(date).substring(0, 7);
+bool validId(String id) =>
+    RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$').hasMatch(id);
+int currencyDigits(String currency) => currencies[currency] ?? 2;
+
+int parseAmount(String raw, String currency) {
+  final digits = currencyDigits(currency);
+  final input = raw.trim();
+  if (!RegExp(r'^\d{1,16}(\.\d{1,4})?$').hasMatch(input)) {
+    throw const FormatException('请输入有效金额');
+  }
+  final parts = input.split('.');
+  final fraction = parts.length == 2 ? parts.last : '';
+  if (fraction.length > digits) {
+    throw FormatException('$currency 最多支持 $digits 位小数');
+  }
+  final minor = int.tryParse(parts.first + fraction.padRight(digits, '0'));
+  if (minor == null || minor > 9007199254740991) {
+    throw const FormatException('金额过大');
+  }
+  return minor;
+}
+
+String amountText(int amount, String currency) {
+  final digits = currencyDigits(currency);
+  final raw = amount.abs().toString().padLeft(digits + 1, '0');
+  final sign = amount < 0 ? '-' : '';
+  if (digits == 0) return '$sign$raw';
+  return '$sign${raw.substring(0, raw.length - digits)}.${raw.substring(raw.length - digits)}';
+}
+
+String valueText(num value) => value == value.roundToDouble()
+    ? value.toInt().toString()
+    : value.toStringAsFixed(1);
+
+class Entry {
+  const Entry(this.id, this.kind, this.day, this.fields, {this.revision = 0});
+  final String id;
+  final String kind;
+  final String day;
+  final Map<String, dynamic> fields;
+  final int revision;
+
+  Entry validated() {
+    parseDay(day);
+    if (!validId(id) || !recordNames.containsKey(kind)) {
+      throw const FormatException('记录类型或 ID 无效');
+    }
+    final data = <String, dynamic>{};
+
+    String label(String key, {bool required = true, int length = 200}) {
+      final value = fields[key] ?? '';
+      if (value is! String ||
+          value.length > length ||
+          (required && value.trim().isEmpty)) {
+        throw FormatException('字段 $key 无效');
+      }
+      return value.trim();
+    }
+
+    num number(String key, {num minimum = 0, required num maximum}) {
+      final value = fields[key];
+      if (value is! num ||
+          !value.isFinite ||
+          value < minimum ||
+          value > maximum) {
+        throw FormatException('字段 $key 的数值无效');
+      }
+      return value;
+    }
+
+    String choice(String key, Iterable<String> choices) {
+      final value = label(key);
+      if (!choices.contains(value)) throw FormatException('字段 $key 的选项无效');
+      return value;
+    }
+
+    data['note'] = label(
+      'note',
+      required: kind == 'meal' || kind == 'profile',
+      length: 3000,
+    );
+    switch (kind) {
+      case 'meal':
+        data['slot'] = choice('slot', meals.keys);
+        if (fields['kcal'] != null) {
+          data['kcal'] = number('kcal', maximum: 100000);
+        }
+        data['estimated'] = fields['estimated'] == true && data['kcal'] != null;
+        if (fields['legacy_slot'] != null) {
+          data['legacy_slot'] = label('legacy_slot');
+        }
+      case 'water':
+        data['ml'] = number('ml', minimum: 1, maximum: 100000);
+        final time = label('time', required: false);
+        if (time.isNotEmpty) {
+          final timestamp = DateTime.tryParse(time);
+          if (timestamp == null) throw const FormatException('饮水时间无效');
+          data['time'] = timestamp.toIso8601String();
+        }
+      case 'sleep':
+        final startValue = label('start');
+        final endValue = label('end');
+        final start = DateTime.tryParse(startValue);
+        final end = DateTime.tryParse(endValue);
+        if (start == null ||
+            end == null ||
+            !end.isAfter(start) ||
+            end.difference(start) > const Duration(days: 7) ||
+            !endValue.startsWith('${day}T')) {
+          throw const FormatException('睡眠结束时间须晚于开始时间，并与记录日期一致');
+        }
+        parseDay(startValue.substring(0, 10));
+        data.addAll({'start': startValue, 'end': endValue});
+      case 'body':
+        data['metric'] = choice('metric', bodyMetrics.keys);
+        data['value'] = number('value', minimum: 0.1, maximum: 1000);
+      case 'period':
+        final end = label('end');
+        if (parseDay(end).isBefore(parseDay(day))) {
+          throw const FormatException('结束日期须与开始日期相同或更晚');
+        }
+        data['end'] = end;
+      case 'finance':
+        data['direction'] = choice('direction', ['income', 'expense']);
+        final category = label('category', required: false);
+        data['category'] = category.isEmpty ? '未分类' : category;
+        final currency = label('currency').toUpperCase();
+        if (!RegExp(r'^[A-Z]{3}$').hasMatch(currency)) {
+          throw const FormatException('币种须为三个英文字母');
+        }
+        data['currency'] = currency;
+        final minor = number('minor', maximum: 9007199254740991);
+        if (minor is! int) throw const FormatException('金额必须按整数最小货币单位存储');
+        data['minor'] = minor;
+        if (fields['legacy_details'] case final List details) {
+          if (details.length > 50 ||
+              details.any(
+                (item) =>
+                    item is! Map ||
+                    item['label'] is! String ||
+                    (item['label'] as String).length > 200 ||
+                    (item['amountMinor'] != null &&
+                        item['amountMinor'] is! int),
+              )) {
+            throw const FormatException('历史账单明细无效');
+          }
+          data['legacy_details'] = details
+              .map(
+                (item) => {
+                  'label': item['label'],
+                  'amountMinor': item['amountMinor'],
+                },
+              )
+              .toList();
+        }
+      case 'profile':
+        data['field'] = label('field').toLowerCase();
+        data['tag'] = label('tag', required: false);
+        data['archived'] = fields['archived'] == true;
+      case 'workout':
+        data['title'] = label('title');
+      case 'activity':
+        data['title'] = label('title');
+        for (final key in ['approximate_time', 'with_whom', 'location']) {
+          if (fields[key] != null) {
+            data[key] = label(key, required: false, length: 2000);
+          }
+        }
+        if (fields['date_unknown'] == true) data['date_unknown'] = true;
+      default:
+        throw const FormatException('未知记录类型');
+    }
+    return Entry(id, kind, day, data, revision: revision);
+  }
+
+  String get title => switch (kind) {
+    'meal' => '${meals[fields['slot']]} · ${fields['note']}',
+    'water' => '${valueText(fields['ml'])} mL',
+    'sleep' => '${valueText(sleepHours)} 小时',
+    'period' => '$day 至 ${fields['end']}',
+    'body' =>
+      '${bodyMetrics[fields['metric']]} · ${valueText(fields['value'])} ${fields['metric'] == 'weight' ? 'kg' : 'cm'}',
+    'finance' =>
+      '${fields['direction'] == 'income' ? '收入' : '支出'} · ${fields['category']}',
+    'profile' => '${fields['field']} · ${fields['note']}',
+    _ => '${fields['title']}',
+  };
+
+  double get sleepHours =>
+      DateTime.parse(fields['end'])
+          .difference(DateTime.parse(fields['start']))
+          .inMinutes /
+      60;
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'kind': kind,
+    'day': day,
+    'revision': revision,
+    'fields': fields,
+  };
+}
+
+class TrendPoint {
+  const TrendPoint(this.day, this.value, {this.partial = false});
+  final String day;
+  final double? value;
+  final bool partial;
+}
+
+List<TrendPoint> trendPoints(
+  List<Entry> entries,
+  String metric,
+  DateTime end,
+  int days,
+) {
+  final grouped = <String, List<Entry>>{};
+  for (final entry in entries) {
+    final matches = switch (metric) {
+      'kcal' => entry.kind == 'meal',
+      'water' || 'sleep' => entry.kind == metric,
+      _ => entry.kind == 'body' && entry.fields['metric'] == metric,
+    };
+    if (matches) (grouped[entry.day] ??= []).add(entry);
+  }
+  return List.generate(days, (index) {
+    final key = dayKey(shiftDay(end, index - days + 1));
+    final rows = grouped[key] ?? const <Entry>[];
+    double? value;
+    var partial = false;
+    for (final entry in rows) {
+      final num? current = switch (metric) {
+        'kcal' => entry.fields['kcal'],
+        'water' => entry.fields['ml'],
+        'sleep' => entry.sleepHours,
+        _ => entry.fields['value'],
+      };
+      if (current == null) {
+        partial = true;
+      } else if (bodyMetrics.containsKey(metric)) {
+        value ??= current.toDouble();
+      } else {
+        value = (value ?? 0) + current;
+      }
+    }
+    return TrendPoint(key, value, partial: partial);
+  });
+}

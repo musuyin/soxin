@@ -1,47 +1,29 @@
-# First-release design
+# SoXin mobile design
 
-## Adapters and memory processing
+SoXin runs on Android and iOS from one Flutter codebase. Health is the home screen. Finance and Chat are separate tabs. Provider configuration, sex, period visibility, local model permissions, and file backup are in Settings.
 
-1. The Discord input adapter receives a channel message and passes its text, supported images, and conversation identity to retrieval and extraction. The two operations may begin together.
-2. The memory model identifies relevant fields and records in local SQLite. Retrieval builds the chat input from the user's message and selected context. Archived profile rows can answer explicitly historical questions.
-3. The chat adapter submits that input to the configured model. An adapter can wrap an API or CLI. The first adapter invokes the local Codex CLI and normally resumes the channel's session. Retrieval supplies the needed personal memory even on the first turn of a new session.
-4. The Discord output adapter delivers the reply to the originating channel. Input and output may share a Discord client.
-5. Extraction uses the memory model to propose structured additions or changes. Once retrieval for the same message has finished, the memory layer can persist them. It can commit as the chat adapter generates its reply.
+## Storage and health
 
-Use Node.js and TypeScript. Both model roles use the local Codex CLI. Configuration files select GPT6.2 Sol with High reasoning for chat and GPT6 Luna with High reasoning for retrieval and extraction by default. In Discord, `/resume` selects an existing conversation and `/new` starts a fresh one. A new conversation can still retrieve the user's stored memories.
+Drift manages one SQLite database in the app's private application support directory. Records have stable IDs, date keys, revisions, and UTC audit timestamps. The storage layer validates manual entries, imports, and model proposals. A current profile field has a unique SQLite index. A replacement archives the previous value and adds the new one in one transaction.
 
-The memory runner returns structured retrieval queries and extraction proposals from isolated CLI invocations. The service bounds retrieved context, validates proposals, and commits them after retrieval. Each domain commits its applied marker and mutation in the same transaction. Service state preserves pending batches, the original read for pending turns, and channel session IDs across restarts.
+Health groups meals by slot and logs water as dated events. Sleep uses the wake date. Body records carry a measurement type and fixed unit. A chart uses stored observations and breaks its line on missing days. The calorie rollup retains known calories and marks partial days. Female is the default condition for showing the period card. An explicit visibility preference takes precedence.
 
-Installing memory means adding selected records to the current prompt. Uninstalling means omitting them from that prompt. Both operations leave the stored records intact. A resumed CLI conversation can still contain context from earlier turns.
+Finance totals integer minor units by month, currency, direction, and category. A legacy monthly total is allocated across its itemized amounts and an uncategorized remainder. If the itemized sum exceeds the total, the total stays uncategorized and the source breakdown remains attached for inspection.
 
-The [codex-discord bridge](https://github.com/musuyin/codex-discord) is a migration reference. Its Discord message handler and image attachment handler live under `src/bot/`. The Codex invocation lives in `src/adapters/codex-cli-adapter.ts`. The channel queue and session store are starting points for serializing channel turns and resuming the correct session. If importing upstream code, review the terms and preserve the attribution recorded in the bridge's `NOTICE.md`. SoXin should run independently of that repository after integration.
+## Chat
 
-## Memory databases
+The app saves the original input, photo, and the chosen model configuration before making a network request. Chat sends bounded recent conversation history and scoped record results selected by the memory model. The app enforces allowed domains, query bounds, valid date ranges, and result limits. Health and personal history are enabled by default. Finance and period reads require explicit opt-ins.
 
-Use a separate SQLite database for each domain. Each record below includes `Create` and `Update` timestamps. Event dates and reporting periods describe when something happened and can differ from the date the user reported it.
+DeepSeek uses the Responses API. The compatible provider uses Chat Completions. Both work through the same replaceable provider interface. Keys are stored against the HTTPS endpoint in secure platform storage. The chat and memory model IDs are selected separately. Failed sends remain in history until the owner retries. A retry uses the stored configuration unless the owner chooses the current model.
 
-| Database | One record represents | Fields in addition to timestamps |
-| --- | --- | --- |
-| Profile | One version of a fact about the user | `Field` identifies the subject, `Tag` supports lookup, `Description` holds a few sentences, and `IsArchived` identifies historical versions. |
-| Diet | One meal or snack | `MealDate` records the day the meal was eaten. `Type` identifies the meal. `Calorie` holds an estimated kcal count. `Description` lists components reported in text or inferred from a photo. |
-| Finance | Income or expenses for one month | `Time` stores year and month, `Amount` is an integer, `Currency` defaults to CNY, and `Details` breaks down the total. Income and expense share this shape. |
-| Workout | One workout | `Time` is the workout date, `Part` names the body areas trained, and `Description` records the exercises and sets. |
-| Activity | One everyday event | `Time` supports a date and an approximate time such as dusk. `Event` summarizes the activity, `WithWho` names companions, `Location` gives the place, and `Note` captures the user's reflections. |
+Retrieval precedes extraction and confirmation. Extracted proposals carry stable IDs and expected revisions. Applying a proposal and recording the turn decision share a transaction. A retry or repeated confirmation cannot write the accepted proposal again. Stale edits are rejected.
 
-For each profile field, at most one row can have `IsArchived = false`. Updating the current value archives the old version. Ordinary retrieval uses the current version. Finance uses separate income and expense tables, each with a monthly total per currency and JSON details. The dashboard shows both tables on one page, formats CNY amounts such as 12.50, and renders details as rows. Store workout descriptions as plain text for the first release.
+## Exchange and cutover
 
-Finance amounts use integer minor units with currency-specific precision. The first release merges partial breakdowns into a previously reported monthly total. An isolated payment does not create or modify a monthly total.
+Mobile SoXin stores memory on the phone. Git synchronization is retired. CSV import, export, and restore are initiated by the owner. The v1 format uses a UTF-8 header `soxin_csv_v1,id,date,data_json`. The first column identifies a record, conversation, turn, or photo. Photo rows use the turn ID and carry inline Base64 bytes. Credentials, provider configuration, and pending suggestions are excluded.
 
-## Database tools
+A read-only legacy exporter converts SQLite, the active legacy CSV generation, or a selected local CSV snapshot. The archived legacy design documents the source schemas. Validate legacy counts and money totals on a separate preview installation before changing the installed release.
 
-A separate local stdio MCP entry point serves five tools for listing, reading, creating, updating, and deleting records. It takes the same configuration and calls the same SQLite repositories as the dashboard and turn handler. It checks revisions for edits and deletions, and follows the same profile history and finance constraints. The host launching the MCP process controls which client has access to these tools.
-
-The built-in Discord workflow keeps database access inside the service. Chat receives the original message and selected records. The memory model requests bounded reads and proposes changes for the service to validate and commit.
-
-## Dashboard
-
-Start the dashboard together with the chat service. The owner can browse each domain, inspect a record, add a missing entry, correct a value such as a meal estimate, or delete an entry directly. These operations use local storage and require no LLM call.
-
-The React dashboard uses a common monochrome and mint design system with ample spacing, thin borders, and a distinct active navigation item. The navigation collapses on narrow screens. Light and dark themes, visible keyboard focus, and reduced-motion support apply across the dashboard.
-
-See the [implementation plan](implementation-plan.md) for screen behavior and the [owner's dashboard reference](assets/dashboard-reference.png) for layout.
+- [Mobile rebuild plan](mobile-rebuild-plan.md)
+- [Acceptance checklist](implementation-plan.md)
+- [Legacy design](../legacy/docs/design.md)
