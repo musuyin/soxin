@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:csv/csv.dart';
 import 'package:drift/drift.dart';
 
+import 'chat_project.dart';
 import 'records.dart';
 import 'store.dart';
 
@@ -46,7 +47,9 @@ class BackupRow {
       case 'conversation':
         if (data['title'] is! String ||
             (data['title'] as String).trim().isEmpty ||
-            (data['title'] as String).length > 200) {
+            (data['title'] as String).length > 200 ||
+            (data.containsKey('project') &&
+                ChatProject.parse(data['project']) == null)) {
           throw const FormatException('会话标题无效');
         }
       case 'turn':
@@ -137,7 +140,7 @@ extension CsvBackup on Store {
         'conversation',
         row['id'],
         row['created'],
-        jsonEncode({'title': row['title']}),
+        jsonEncode({'title': row['title'], 'project': row['project']}),
       ]);
     }
     for (final row in await customSelect(
@@ -222,8 +225,13 @@ extension CsvBackup on Store {
             );
           case 'conversation':
             await customStatement(
-              'INSERT INTO conversations VALUES (?, ?, ?)',
-              [row.id, row.data['title'], row.date],
+              'INSERT INTO conversations (id, title, created, project) VALUES (?, ?, ?, ?)',
+              [
+                row.id,
+                row.data['title'],
+                row.date,
+                row.data['project'] ?? ChatProject.general.name,
+              ],
             );
           case 'turn':
             await customStatement(

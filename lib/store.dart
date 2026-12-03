@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
+import 'chat_project.dart';
 import 'records.dart';
 
 String newId() => const Uuid().v4();
@@ -12,7 +13,7 @@ class Store extends GeneratedDatabase {
   Store(super.executor);
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
   @override
   Iterable<TableInfo> get allTables => const [];
 
@@ -38,6 +39,7 @@ class Store extends GeneratedDatabase {
       await customStatement(
         'CREATE TABLE conversations (id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL, created TEXT NOT NULL)',
       );
+      await _addConversationProjects();
       await customStatement('''
         CREATE TABLE turns (
           id TEXT PRIMARY KEY NOT NULL, conversation TEXT NOT NULL REFERENCES conversations(id),
@@ -54,8 +56,21 @@ class Store extends GeneratedDatabase {
           mime TEXT NOT NULL, bytes BLOB NOT NULL)
       ''');
     },
+    onUpgrade: (migrator, from, to) async {
+      if (from < 2) await transaction(_addConversationProjects);
+    },
     beforeOpen: (_) async => customStatement('PRAGMA foreign_keys = ON'),
   );
+
+  Future<void> _addConversationProjects() async {
+    await customStatement('''
+      ALTER TABLE conversations ADD COLUMN project TEXT NOT NULL DEFAULT 'general'
+      CHECK (project IN ('general', 'health', 'finance'))
+    ''');
+    await customStatement(
+      'CREATE INDEX conversations_project ON conversations(project, created)',
+    );
+  }
 
   Future<Map<String, String>> preferences() async => {
     for (final row in await customSelect('SELECT * FROM preferences').get())
@@ -186,18 +201,23 @@ class Store extends GeneratedDatabase {
     if (count == 0) throw StateError('记录已变更，请刷新后再试');
   }
 
-  Future<List<Map<String, dynamic>>> conversations() async =>
-      (await customSelect(
-        'SELECT * FROM conversations ORDER BY created DESC, id',
-      ).get()).map((row) => row.data).toList();
+  Future<List<Map<String, dynamic>>> conversations({
+    ChatProject? project,
+  }) async => (await customSelect(
+    'SELECT * FROM conversations ${project == null ? '' : 'WHERE project = ? '}'
+    'ORDER BY created DESC, id',
+    variables: [if (project != null) Variable(project.name)],
+  ).get()).map((row) => row.data).toList();
 
-  Future<String> createConversation(String title) async {
+  Future<String> createConversation(
+    String title, {
+    ChatProject project = ChatProject.general,
+  }) async {
     final id = newId();
-    await customStatement('INSERT INTO conversations VALUES (?, ?, ?)', [
-      id,
-      title,
-      utcNow(),
-    ]);
+    await customStatement(
+      'INSERT INTO conversations (id, title, created, project) VALUES (?, ?, ?, ?)',
+      [id, title, utcNow(), project.name],
+    );
     return id;
   }
 
@@ -219,8 +239,9 @@ class Store extends GeneratedDatabase {
 
   Future<Map<String, dynamic>> turn(String id) async => (await customSelect(
     '''
-    SELECT turns.*, photos.mime AS mime, photos.bytes AS photo
-    FROM turns LEFT JOIN photos ON photos.turn_id = turns.id WHERE turns.id = ?
+    SELECT turns.*, conversations.project, photos.mime AS mime, photos.bytes AS photo
+    FROM turns JOIN conversations ON conversations.id = turns.conversation
+    LEFT JOIN photos ON photos.turn_id = turns.id WHERE turns.id = ?
   ''',
     variables: [Variable(id)],
   ).getSingle()).data;

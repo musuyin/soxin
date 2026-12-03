@@ -2,7 +2,7 @@
 
 Status — approved product direction. See the mobile implementation checklist for acceptance gates.
 
-SoXin becomes an Android and iOS app. Health is the default tab. Finance and Chat have their own tabs. The app owns its records and conversation history on the device and calls the selected AI provider over HTTPS when needed. The cutover retires the desktop product, Discord integration, Codex CLI, Termux, and the local web service.
+SoXin becomes an Android and iOS app. Chat opens first with General, Health, and Finance projects. Data provides the health diary and finance statements. The app owns its records and conversation history on the device and calls the selected AI provider over HTTPS when needed. The cutover retires the desktop product, Discord integration, Codex CLI, Termux, and the local web service.
 
 ## App architecture
 
@@ -24,7 +24,7 @@ The app starts without a provider configured. Health, finance, past chat and fil
 
 Use the existing Windows environment for shared Dart checks and Android verification. Ship the iOS project, app assets, and platform setup alongside Android. Record iOS as implemented in source and unverified on a device until macOS and Xcode are available. [Flutter iOS setup](https://docs.flutter.dev/platform-integration/ios/setup)
 
-## Health home
+## Health diary
 
 Use a date selector above a daily diary. Offer a quick add action beside each meal and water, then show sleep and body measurements. Use the same day to review and edit past records. Open the chart for a metric from its card, with 7, 30, and 90 day ranges and exact values on tap. Keep provider and profile settings accessible from the header. Use meal slots and quick logging as interaction references. [MyFitnessPal Today tab](https://support.myfitnesspal.com/hc/en-us/articles/39985611667341-Your-Today-tab)
 
@@ -41,15 +41,17 @@ Store event dates in the user's calendar and audit timestamps separately. Use co
 
 ## Finance
 
-Open the current month's statement with a month picker and a currency selector. Show income, expense and net for that currency, followed by separate income and expense category totals ordered by amount. Tapping a category shows its entries or the available imported breakdown. The first release supports manual entries with an amount, category, direction, month or date, and optional note. Use integer minor units and keep currencies separate. Categorize unassigned amounts as uncategorized. Preserve historical monthly totals as totals, with any existing breakdown visible and the remainder distinguishable. An imported aggregate and overlapping detail must never contribute twice to a total.
+Open the current month's statement with a month picker and a currency selector. Show income, expense and net for that currency, followed by separate income and expense category totals ordered by amount. Tapping a category shows its entries or the available imported breakdown. Enter and update accounts using confirmed Finance chat proposals. Use integer minor units and keep currencies separate. Categorize unassigned amounts as uncategorized. Preserve historical monthly totals as totals, with any existing breakdown visible and the remainder distinguishable. An imported aggregate and overlapping detail must never contribute twice to a total.
 
 ### Future same-device SoAccount integration
 
-The current SoAccount CSV exporter already groups by month or year, currency, entry kind, and category. Start with a user-selected month and a read-only import preview. Define a versioned category-summary exchange format for repeat synchronization with a stable source ledger and category ID, period, currency, totals in minor units, and a revision. Re-importing the same source and month replaces its previous snapshot. SoAccount owns the imported books and SoXin owns its manual entries. If they overlap, surface the choice of source before combining totals. Apply SoAccount's existing transaction classification so a transfer or debt settlement does not become ordinary spending. Reference implementation is `lib/features/statistics/data/csv_export.dart` in the sibling SoAccount repository.
+The current SoAccount CSV exporter already groups by month or year, currency, entry kind, and category. Start with a user-selected month and a read-only import preview. Define a versioned category-summary exchange format for repeat synchronization with a stable source ledger and category ID, period, currency, totals in minor units, and a revision. Re-importing the same source and month replaces its previous snapshot. SoAccount owns the imported books and SoXin owns the finance entries confirmed in its conversations. If they overlap, surface the choice of source before combining totals. Apply SoAccount's existing transaction classification so a transfer or debt settlement does not become ordinary spending. Reference implementation is `lib/features/statistics/data/csv_export.dart` in the sibling SoAccount repository.
 
 Use a user-initiated share or file transfer on both platforms. For a closer integration, Android can share a scoped content URI. iOS can use Documents, or a shared App Group when both apps are signed under the same development team with the entitlement. Exchange normalized summaries at the app boundary and keep separate database schemas. [Android file sharing](https://developer.android.com/training/secure-file-sharing/setup-sharing) · [iOS document picker](https://developer.apple.com/documentation/uikit/providing-access-to-directories) · [Apple App Groups](https://developer.apple.com/documentation/xcode/configuring-app-groups)
 
 ## Chat, providers, and local record access
+
+Give General, Health, and Finance their own conversation histories. Show current-day totals in Health. Show income and expense lines in Finance using the current month and the five preceding months, with one currency selected at a time. Upgrading or restoring unassigned conversations places them in General.
 
 - Preserve conversations, replies, photo attachment, and retry. Store history locally and assemble a bounded recent window, selected memory, and the current turn for each provider call. A model switch affects subsequent turns in that conversation. An in-flight turn keeps its chosen provider and model.
 - Put providers, API key, connection test, model ID and model capabilities in Settings. DeepSeek is the first named adapter and uses `deepseek-flash` through the Responses API. Add a configurable OpenAI-compatible Chat Completions adapter for other services, with an HTTPS endpoint and a manually entered model ID. Offer model discovery when supported. Keep the chat model and memory model independently selectable. Test text, image input, and structured output independently so a text-only model can still be selected for text chat. [DeepSeek Responses API](https://api-docs.deepseek.com/guides/responses_api/) · [DeepSeek Vision](https://api-docs.deepseek.com/guides/vision/)
@@ -72,6 +74,6 @@ Use a user-initiated share or file transfer on both platforms. For a closer inte
 | 2. Health and finance | Daily diary, forms and trends for each health metric, and the categorized monthly finance statement. | Add, edit and backdate each record. Verify charts with gaps, overnight sleep, period visibility, partial calories, distinct currencies, and monthly category totals. |
 | 3. Chat and API providers | DeepSeek and a configurable compatible adapter, model switching, photos, scoped local queries, and record proposals. | Send a photo and approve a derived meal, then retrieve it in a fresh conversation. Verify model switching, offline retry, unsupported image input, and duplicate-write prevention. Test a second adapter against a controlled fixture endpoint. |
 | 4. Migration and release | Read a legacy export, restore a backup, and ship the standalone Android package. | Compare legacy counts and totals, restore from a failed import, and verify the APK on the Xiaomi 13 both with an empty database and with migrated synthetic data. Review iOS project configuration and document build and device verification as pending. |
-| Later. SoAccount | One-way category summary import and refresh on the same device. | Re-import a revised month without duplicates, keep currencies and manual rows distinct, and reject unsupported exchange versions. |
+| Later. SoAccount | One-way category summary import and refresh on the same device. | Re-import a revised month without duplicates, keep currencies and local rows distinct, and reject unsupported exchange versions. |
 
 Open product decisions are tracked in [questions.md](questions.md).

@@ -1,6 +1,6 @@
 # SoXin mobile design
 
-SoXin runs on Android and iOS from one Flutter codebase. Health is the home screen. Finance and Chat are separate tabs. Provider configuration, sex, period visibility, local model permissions, and file backup are in Settings.
+SoXin runs on Android and iOS from one Flutter codebase. Chat and Data are the two tabs. The Data tab contains the health diary and monthly finance statements. Provider configuration, sex, period visibility, local model permissions, and file backup are in Settings.
 
 ## Storage and health
 
@@ -8,9 +8,13 @@ Drift manages one SQLite database in the app's private application support direc
 
 Health groups meals by slot and logs water as dated events. Sleep uses the wake date. Body records carry a measurement type and fixed unit. A chart uses stored observations and breaks its line on missing days. The calorie rollup retains known calories and marks partial days. Female is the default condition for showing the period card. An explicit visibility preference takes precedence.
 
-Finance totals integer minor units by month, currency, direction, and category. A legacy monthly total is allocated across its itemized amounts and an uncategorized remainder. If the itemized sum exceeds the total, the total stays uncategorized and the source breakdown remains attached for inspection.
+Finance totals integer minor units by month, currency, direction, and category. The Data tab shows read-only finance statements and category details. In-app finance changes go through confirmed model proposals. CSV restore and legacy import remain available. A legacy monthly total is allocated across its itemized amounts and an uncategorized remainder. If the itemized sum exceeds the total, the total stays uncategorized and the source breakdown remains attached for inspection.
 
 ## Chat
+
+Chat opens in General on a fresh installation and remembers the owner's active project. General, Health, and Finance each have separate conversation histories. Health shows today's meal count, recorded calories, water, and sleep. Finance shows monthly income and expenses for the current month and the five preceding months. The chart shows month-to-date amounts for the current month, gaps for months without records, and one currency at a time. Project overviews read local data offline.
+
+General can work with all enabled record domains. Health works with health records and Finance works with finance records. The app applies project restrictions and existing read permissions before sending local records to a provider. A conversation's project is part of SQLite and CSV backup. The schema upgrade assigns existing conversations and older CSV imports to General.
 
 The app saves the original input, photo, and the chosen model configuration before making a network request. Chat sends bounded recent conversation history and scoped record results selected by the memory model. The app enforces allowed domains, query bounds, valid date ranges, and result limits. Health and personal history are enabled by default. Finance and period reads require explicit opt-ins.
 

@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:soxin/chat_project.dart';
 import 'package:soxin/models.dart';
 import 'package:soxin/records.dart';
 import 'package:soxin/store.dart';
@@ -60,7 +61,91 @@ class FixtureModels implements ModelProvider {
   }
 }
 
+class FinanceFixture implements ModelProvider {
+  final prompts = <String>[];
+  final today = dayKey(DateTime.now());
+
+  @override
+  Future<String> complete(
+    String model,
+    String instructions,
+    List<ModelMessage> messages, {
+    bool json = false,
+  }) async {
+    prompts.add(instructions);
+    if (instructions.startsWith('Plan')) {
+      return jsonEncode({
+        'queries': [
+          {'kind': 'finance', 'from': today, 'to': today, 'currency': 'CNY'},
+          {'kind': 'water', 'from': today, 'to': today},
+        ],
+      });
+    }
+    if (instructions.startsWith('Extract')) {
+      return jsonEncode({
+        'proposals': [
+          {
+            'kind': 'finance',
+            'id': 'fixture-bill',
+            'day': today,
+            'fields': {'minor': 2000},
+          },
+          {
+            'kind': 'water',
+            'day': today,
+            'fields': {'ml': 123},
+          },
+        ],
+      });
+    }
+    return 'Fixture reply';
+  }
+}
+
 void main() {
+  test('Finance applies AI edits only after confirmation and filters other domains', () async {
+    final store = Store(NativeDatabase.memory());
+    addTearDown(store.close);
+    final fixture = FinanceFixture();
+    await store.savePreferences({'read_finance': 'true'});
+    await store.saveEntry(
+      Entry('fixture-water', 'water', fixture.today, {
+        'ml': 333,
+        'note': 'Private health fixture',
+      }),
+    );
+    await store.saveEntry(
+      Entry('fixture-bill', 'finance', fixture.today, {
+        'currency': 'CNY',
+        'direction': 'expense',
+        'category': 'Food',
+        'minor': 1250,
+        'legacy_details': [
+          {'label': 'Legacy component', 'amountMinor': 500},
+        ],
+      }),
+    );
+    final thread = await store.createConversation(
+      'Finance fixture',
+      project: ChatProject.finance,
+    );
+    await store.addTurn('finance-turn', thread, 'Correct the bill', '{}');
+    await Turns(store, (_) async => fixture).run('finance-turn');
+    expect(fixture.prompts.join(), contains('fixture-bill'));
+    expect(fixture.prompts.join(), isNot(contains('Private health fixture')));
+    expect(fixture.prompts.join(), isNot(contains('Legacy component')));
+    final turn = await store.turn('finance-turn');
+    expect(store.pendingProposals(turn).single.kind, 'finance');
+    expect((await store.entry('fixture-bill'))!.fields['minor'], 1250);
+    await store.decide('finance-turn', accept: true);
+    await store.decide('finance-turn', accept: true);
+    final changed = (await store.entry('fixture-bill'))!;
+    expect(changed.fields['minor'], 2000);
+    expect(changed.fields['legacy_details'], hasLength(1));
+    expect(changed.revision, 2);
+    expect(await store.entries(kind: 'water'), hasLength(1));
+  });
+
   test('photo retry, confirmation and new conversation recall', () async {
     final store = Store(NativeDatabase.memory());
     addTearDown(store.close);

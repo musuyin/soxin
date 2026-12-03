@@ -1,6 +1,8 @@
 # SoXin (素心)
 
-SoXin is a standalone Flutter app for Android and iOS. It opens to today's health diary, with monthly finance and conversations in the bottom navigation. Records and conversations live in the app's private SQLite database. Health, finance, history, and CSV backup work offline. Chat uses the HTTPS provider configured in Settings.
+SoXin is a standalone Flutter app for Android and iOS. The bottom navigation has Chat and Data. Chat offers General, Health, and Finance projects with separate conversation histories. Health shows today's diary totals. Finance charts six months of income and expenses for one currency at a time. The Data tab contains the editable health diary and read-only finance statements. Add or update finance records by confirming a proposal in Chat.
+
+Records and conversations live in the app's private SQLite database. Data, history, and CSV backup work offline. Chat uses the HTTPS provider configured in Settings.
 
 Download the Android ARM64 preview APK from [GitHub Releases](https://github.com/musuyin/soxin/releases).
 

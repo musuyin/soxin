@@ -117,3 +117,9 @@ Answer:
 How should the mobile app store and transfer memory?
 
 Answer: Store memory on the phone in SQLite. Retire Git synchronization. Use CSV import and export for explicit transfer and backup, and allow model assistance through the configured API. A local copy of a legacy CSV snapshot can be used for one-time migration.
+
+### Chat projects and Data
+
+How should navigation and finance entry work in v0.2.0?
+
+Answer: Keep Chat and Data as the two tabs. Chat includes General, Health, and Finance projects. Health summarizes today and Finance charts six months of income and expenses. Keep finance statements readable in Data and process finance changes through AI.

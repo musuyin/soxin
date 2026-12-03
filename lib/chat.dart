@@ -6,8 +6,10 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'backup.dart';
+import 'chat_project.dart';
 import 'edit_entry.dart';
 import 'models.dart';
+import 'project_overview.dart';
 import 'records.dart';
 import 'store.dart';
 import 'turns.dart';
@@ -17,11 +19,17 @@ class ChatScreen extends StatefulWidget {
     this.store,
     this.coordinator, {
     super.key,
+    required this.project,
     required this.refresh,
+    required this.active,
+    required this.restorePhoto,
   });
   final Store store;
   final Turns coordinator;
+  final ChatProject project;
   final int refresh;
+  final bool active;
+  final bool restorePhoto;
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -40,18 +48,25 @@ class _ChatScreenState extends State<ChatScreen> {
   bool loading = true;
   bool composingNew = false;
   String? activeId;
+  int recordsRefresh = 0;
+  int loadSequence = 0;
 
   @override
   void initState() {
     super.initState();
-    _load();
-    if (Platform.isAndroid) _restoreImage();
+    _load(latest: widget.project == ChatProject.general);
+    if (widget.restorePhoto && Platform.isAndroid) _restoreImage();
   }
 
   @override
   void didUpdateWidget(covariant ChatScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.refresh != widget.refresh && !busy) _load();
+    if (widget.active && oldWidget.refresh != widget.refresh && !busy) _load();
+    if (!oldWidget.active &&
+        widget.active &&
+        widget.project != ChatProject.general) {
+      _scrollTo(latest: false);
+    }
   }
 
   @override
@@ -61,35 +76,37 @@ class _ChatScreenState extends State<ChatScreen> {
     super.dispose();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool latest = false}) async {
+    final request = ++loadSequence;
     try {
-      final all = await widget.store.conversations();
+      final all = await widget.store.conversations(project: widget.project);
       final active =
           conversation ??
           (composingNew ? null : all.firstOrNull?['id'] as String?);
       final rows = active == null
           ? <Map<String, dynamic>>[]
           : await widget.store.turns(active);
-      if (!mounted) return;
+      if (!mounted || request != loadSequence) return;
       setState(() {
         conversation = active;
         threads = all;
         messages = rows;
         loading = false;
       });
-      _latest();
+      if (latest) _scrollTo(latest: true);
     } on Object catch (error) {
-      if (!mounted) return;
+      if (!mounted || request != loadSequence) return;
       setState(() => loading = false);
       showError(context, error);
     }
   }
 
-  void _latest() => WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (mounted && scroll.hasClients) {
-      scroll.jumpTo(scroll.position.maxScrollExtent);
-    }
-  });
+  void _scrollTo({required bool latest}) =>
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && scroll.hasClients) {
+          scroll.jumpTo(latest ? scroll.position.maxScrollExtent : 0);
+        }
+      });
 
   Future<void> _restoreImage() async {
     try {
@@ -187,7 +204,8 @@ class _ChatScreenState extends State<ChatScreen> {
           ? '照片对话'
           : String.fromCharCodes(text.runes.take(24));
       final current =
-          conversation ?? await widget.store.createConversation(title);
+          conversation ??
+          await widget.store.createConversation(title, project: widget.project);
       await widget.store.addTurn(
         id,
         current,
@@ -204,7 +222,7 @@ class _ChatScreenState extends State<ChatScreen> {
           photo = null;
           mime = null;
         });
-        await _load();
+        await _load(latest: true);
       }
       await widget.coordinator.run(id);
     } on Object catch (error) {
@@ -215,7 +233,7 @@ class _ChatScreenState extends State<ChatScreen> {
           busy = false;
           activeId = null;
         });
-        await _load();
+        await _load(latest: true);
       }
     }
   }
@@ -240,9 +258,22 @@ class _ChatScreenState extends State<ChatScreen> {
           busy = false;
           activeId = null;
         });
-        await _load();
+        await _load(latest: true);
       }
     }
+  }
+
+  void _newConversation() {
+    loadSequence++;
+    input.clear();
+    setState(() {
+      conversation = null;
+      composingNew = true;
+      messages = [];
+      photo = null;
+      mime = null;
+    });
+    _scrollTo(latest: false);
   }
 
   Future<void> _history() async {
@@ -254,15 +285,11 @@ class _ChatScreenState extends State<ChatScreen> {
           children: [
             ListTile(
               title: Text(
-                '对话历史',
+                '${widget.project.label} 对话历史',
                 style: Theme.of(context).textTheme.titleLarge,
               ),
             ),
-            ListTile(
-              leading: const Icon(Icons.add),
-              title: const Text('新建对话'),
-              onTap: () => Navigator.pop(context, 'new'),
-            ),
+            if (threads.isEmpty) const ListTile(title: Text('暂无对话')),
             for (final thread in threads)
               ListTile(
                 title: Text(thread['title']),
@@ -274,31 +301,23 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
     );
     if (id == null || !mounted) return;
-    if (id == 'new') {
+    setState(() {
+      conversation = id;
+      composingNew = false;
       input.clear();
-      setState(() {
-        conversation = null;
-        composingNew = true;
-        messages = [];
-        photo = null;
-        mime = null;
-      });
-    } else {
-      setState(() {
-        conversation = id;
-        composingNew = false;
-        input.clear();
-        photo = null;
-        mime = null;
-      });
-      await _load();
-    }
+      photo = null;
+      mime = null;
+    });
+    await _load(latest: true);
   }
 
   Future<void> _decide(String id, bool accept) async {
     try {
       await widget.store.decide(id, accept: accept);
-      if (mounted) await _load();
+      if (mounted) {
+        if (accept) setState(() => recordsRefresh++);
+        await _load();
+      }
     } on Object catch (error) {
       if (mounted) showError(context, error);
     }
@@ -464,13 +483,18 @@ class _ChatScreenState extends State<ChatScreen> {
               icon: const Icon(Icons.history),
               label: const Text('历史'),
             ),
+            IconButton(
+              tooltip: '新建对话',
+              onPressed: busy || loading ? null : _newConversation,
+              icon: const Icon(Icons.edit_square),
+            ),
           ],
         ),
       ),
       Expanded(
         child: loading
             ? const Center(child: CircularProgressIndicator())
-            : messages.isEmpty
+            : messages.isEmpty && widget.project == ChatProject.general
             ? const Center(child: Text('发消息或照片开始对话'))
             : ListView.builder(
                 controller: scroll,
@@ -478,8 +502,20 @@ class _ChatScreenState extends State<ChatScreen> {
                   horizontal: 16,
                   vertical: 8,
                 ),
-                itemCount: messages.length,
-                itemBuilder: (context, index) => _message(messages[index]),
+                itemCount:
+                    messages.length +
+                    (widget.project == ChatProject.general ? 0 : 1),
+                itemBuilder: (context, index) {
+                  if (widget.project == ChatProject.general) {
+                    return _message(messages[index]);
+                  }
+                  if (index > 0) return _message(messages[index - 1]);
+                  return ProjectOverview(
+                    widget.store,
+                    widget.project,
+                    refresh: widget.refresh + recordsRefresh,
+                  );
+                },
               ),
       ),
       if (photo != null)
@@ -518,7 +554,11 @@ class _ChatScreenState extends State<ChatScreen> {
                 minLines: 1,
                 maxLines: 5,
                 textCapitalization: TextCapitalization.sentences,
-                decoration: const InputDecoration(hintText: '输入消息'),
+                decoration: InputDecoration(
+                  hintText: widget.project == ChatProject.finance
+                      ? '输入收支或查询账目'
+                      : '输入消息',
+                ),
               ),
             ),
             const SizedBox(width: 8),

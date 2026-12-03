@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift_flutter/drift_flutter.dart';
@@ -6,9 +7,9 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'chat.dart';
+import 'chat_project.dart';
+import 'data_screen.dart';
 import 'edit_entry.dart';
-import 'finance.dart';
-import 'health.dart';
 import 'models.dart';
 import 'settings.dart';
 import 'store.dart';
@@ -87,7 +88,10 @@ class _Home extends StatefulWidget {
 class _HomeState extends State<_Home> {
   int tab = 0;
   int refresh = 0;
-  final openedTabs = {0};
+  bool openedData = false;
+  ChatProject? project;
+  ChatProject? initialProject;
+  final openedProjects = <ChatProject>{};
   late final turns = Turns(
     widget.store,
     widget.connect ??
@@ -98,6 +102,86 @@ class _HomeState extends State<_Home> {
           }
           return ModelApi(settings, key);
         },
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProject();
+  }
+
+  Future<void> _loadProject() async {
+    var value = ChatProject.general;
+    try {
+      final prefs = await widget.store.preferences();
+      value = ChatProject.parse(prefs['chat_project']) ?? value;
+    } on Object catch (error) {
+      if (mounted) showError(context, error);
+    }
+    if (!mounted || project != null) return;
+    setState(() {
+      initialProject = project = value;
+      openedProjects.add(value);
+    });
+  }
+
+  void _selectProject(ChatProject value, {bool openChat = false}) {
+    if (!openChat && project == value) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      if (openChat) tab = 0;
+      project = value;
+      openedProjects.add(value);
+      refresh++;
+    });
+    unawaited(_rememberProject(value));
+  }
+
+  Future<void> _rememberProject(ChatProject value) async {
+    try {
+      await widget.store.savePreferences({'chat_project': value.name});
+    } on Object catch (error) {
+      if (mounted) showError(context, error);
+    }
+  }
+
+  Widget _workspace(ChatProject selected) => Column(
+    children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+        child: SizedBox(
+          width: double.infinity,
+          child: SegmentedButton<ChatProject>(
+            showSelectedIcon: false,
+            segments: [
+              for (final project in ChatProject.values)
+                ButtonSegment(value: project, label: Text(project.label)),
+            ],
+            selected: {selected},
+            onSelectionChanged: (choice) => _selectProject(choice.single),
+          ),
+        ),
+      ),
+      Expanded(
+        child: IndexedStack(
+          index: selected.index,
+          children: [
+            for (final project in ChatProject.values)
+              if (openedProjects.contains(project))
+                ChatScreen(
+                  widget.store,
+                  turns,
+                  project: project,
+                  refresh: refresh,
+                  active: tab == 0 && project == selected,
+                  restorePhoto: project == initialProject,
+                )
+              else
+                const SizedBox(),
+          ],
+        ),
+      ),
+    ],
   );
 
   Future<void> _settings() async {
@@ -119,7 +203,7 @@ class _HomeState extends State<_Home> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: Text(const ['健康', '财务', '对话'][tab]),
+      title: Text(const ['对话', '数据'][tab]),
       actions: [
         IconButton(
           onPressed: _settings,
@@ -131,38 +215,40 @@ class _HomeState extends State<_Home> {
     body: IndexedStack(
       index: tab,
       children: [
-        HealthScreen(widget.store, refresh: refresh),
-        openedTabs.contains(1)
-            ? FinanceScreen(widget.store, refresh: refresh)
-            : const SizedBox(),
-        openedTabs.contains(2)
-            ? ChatScreen(widget.store, turns, refresh: refresh)
-            : const SizedBox(),
+        if (project case final selected?)
+          _workspace(selected)
+        else
+          const Center(child: CircularProgressIndicator()),
+        if (openedData)
+          DataScreen(
+            widget.store,
+            refresh: refresh,
+            onOpenFinanceChat: () =>
+                _selectProject(ChatProject.finance, openChat: true),
+          )
+        else
+          const SizedBox(),
       ],
     ),
     bottomNavigationBar: NavigationBar(
       selectedIndex: tab,
       onDestinationSelected: (value) => setState(() {
         if (tab == value) return;
-        openedTabs.add(value);
+        FocusManager.instance.primaryFocus?.unfocus();
+        if (value == 1) openedData = true;
         tab = value;
         refresh++;
       }),
       destinations: const [
         NavigationDestination(
-          icon: Icon(Icons.favorite_outline),
-          selectedIcon: Icon(Icons.favorite),
-          label: '健康',
-        ),
-        NavigationDestination(
-          icon: Icon(Icons.account_balance_wallet_outlined),
-          selectedIcon: Icon(Icons.account_balance_wallet),
-          label: '财务',
-        ),
-        NavigationDestination(
           icon: Icon(Icons.chat_bubble_outline),
           selectedIcon: Icon(Icons.chat_bubble),
           label: '对话',
+        ),
+        NavigationDestination(
+          icon: Icon(Icons.bar_chart_outlined),
+          selectedIcon: Icon(Icons.bar_chart),
+          label: '数据',
         ),
       ],
     ),

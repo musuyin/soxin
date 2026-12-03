@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 
 import 'backup.dart';
 import 'edit_entry.dart';
-import 'finance.dart' show financeTotal;
+import 'finance_records.dart' show financeTotal;
 import 'models.dart';
 import 'records.dart';
 import 'store.dart';

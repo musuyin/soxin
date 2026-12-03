@@ -90,24 +90,6 @@ bool validId(String id) =>
     RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$').hasMatch(id);
 int currencyDigits(String currency) => currencies[currency] ?? 2;
 
-int parseAmount(String raw, String currency) {
-  final digits = currencyDigits(currency);
-  final input = raw.trim();
-  if (!RegExp(r'^\d{1,16}(\.\d{1,4})?$').hasMatch(input)) {
-    throw const FormatException('请输入有效金额');
-  }
-  final parts = input.split('.');
-  final fraction = parts.length == 2 ? parts.last : '';
-  if (fraction.length > digits) {
-    throw FormatException('$currency 最多支持 $digits 位小数');
-  }
-  final minor = int.tryParse(parts.first + fraction.padRight(digits, '0'));
-  if (minor == null || minor > 9007199254740991) {
-    throw const FormatException('金额过大');
-  }
-  return minor;
-}
-
 String amountText(int amount, String currency) {
   final digits = currencyDigits(currency);
   final raw = amount.abs().toString().padLeft(digits + 1, '0');

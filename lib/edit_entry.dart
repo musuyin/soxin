@@ -29,12 +29,14 @@ Future<bool> editEntry(
   DateTime day, {
   Entry? existing,
   Map<String, dynamic> defaults = const {},
-}) async =>
-    await showDialog<bool>(
-      context: context,
-      builder: (_) => _Editor(store, kind, day, existing, defaults),
-    ) ??
-    false;
+}) async {
+  if (kind == 'finance') throw StateError('请通过对话更新账目');
+  return await showDialog<bool>(
+        context: context,
+        builder: (_) => _Editor(store, kind, day, existing, defaults),
+      ) ??
+      false;
+}
 
 class _Editor extends StatefulWidget {
   const _Editor(this.store, this.kind, this.day, this.existing, this.defaults);
@@ -125,11 +127,6 @@ class _EditorState extends State<_Editor> {
           fields['value'] = num.tryParse(input('value'));
         case 'period':
           fields['end'] = input('end');
-        case 'finance':
-          fields['currency'] = input('currency').toUpperCase();
-          fields['direction'] ??= 'expense';
-          fields['category'] = input('category');
-          fields['minor'] = parseAmount(input('amount'), fields['currency']);
         case 'profile':
           fields['field'] = input('field');
           fields['tag'] = input('tag');
@@ -256,15 +253,6 @@ class _EditorState extends State<_Editor> {
               ),
             ],
             if (kind == 'period') text('end', '结束日期', example: dayKey(day)),
-            if (kind == 'finance') ...[
-              dropdown('direction', '收支', const {
-                'expense': '支出',
-                'income': '收入',
-              }),
-              text('currency', '币种代码', example: 'CNY'),
-              text('category', '分类', example: '餐饮'),
-              text('amount', '金额', numeric: true),
-            ],
             if (kind == 'profile') ...[
               text('field', '字段'),
               text('tag', '标签（可选）'),
@@ -304,12 +292,6 @@ class _EditorState extends State<_Editor> {
   @override
   void initState() {
     super.initState();
-    if (widget.kind == 'finance') {
-      fields['currency'] ??= 'CNY';
-      if (fields['minor'] case final int minor) {
-        fields['amount'] = amountText(minor, fields['currency']);
-      }
-    }
     if (widget.kind == 'period') fields['end'] ??= dayKey(day);
   }
 }
