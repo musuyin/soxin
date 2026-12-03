@@ -130,6 +130,10 @@ class Store extends GeneratedDatabase {
     ).get()).map(_entry).toList();
   }
 
+  Future<String?> firstHealthTrendDay() async => (await customSelect(
+    "SELECT MIN(day) AS day FROM records WHERE kind IN ('meal', 'water', 'sleep', 'body')",
+  ).getSingle()).readNullable<String>('day');
+
   Future<List<Entry>> periodsOn(String day) async => (await customSelect(
     "SELECT * FROM records WHERE kind = 'period' AND day <= ? AND json_extract(fields, '\$.end') >= ? ORDER BY day",
     variables: [Variable(day), Variable(day)],

@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 
 import 'finance.dart';
 import 'health.dart';
+import 'profile.dart';
 import 'store.dart';
+
+enum _DataSection { health, finance, profile }
 
 class DataScreen extends StatefulWidget {
   const DataScreen(
@@ -21,7 +24,7 @@ class DataScreen extends StatefulWidget {
 }
 
 class _DataScreenState extends State<DataScreen> {
-  bool showFinance = false;
+  _DataSection section = _DataSection.health;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -30,34 +33,38 @@ class _DataScreenState extends State<DataScreen> {
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
         child: SizedBox(
           width: double.infinity,
-          child: SegmentedButton<bool>(
+          child: SegmentedButton<_DataSection>(
             showSelectedIcon: false,
             segments: const [
+              ButtonSegment(value: _DataSection.health, label: Text('健康')),
+              ButtonSegment(value: _DataSection.finance, label: Text('财务')),
               ButtonSegment(
-                value: false,
-                icon: Icon(Icons.favorite_outline),
-                label: Text('健康'),
-              ),
-              ButtonSegment(
-                value: true,
-                icon: Icon(Icons.account_balance_wallet_outlined),
-                label: Text('财务'),
+                value: _DataSection.profile,
+                label: Text('个人资料与历史'),
               ),
             ],
-            selected: {showFinance},
+            selected: {section},
             onSelectionChanged: (choice) =>
-                setState(() => showFinance = choice.single),
+                setState(() => section = choice.single),
           ),
         ),
       ),
       Expanded(
-        child: showFinance
-            ? FinanceScreen(
-                widget.store,
-                refresh: widget.refresh,
-                onOpenChat: widget.onOpenFinanceChat,
-              )
-            : HealthScreen(widget.store, refresh: widget.refresh),
+        child: switch (section) {
+          _DataSection.health => HealthScreen(
+            widget.store,
+            refresh: widget.refresh,
+          ),
+          _DataSection.finance => FinanceScreen(
+            widget.store,
+            refresh: widget.refresh,
+            onOpenChat: widget.onOpenFinanceChat,
+          ),
+          _DataSection.profile => ProfileScreen(
+            widget.store,
+            refresh: widget.refresh,
+          ),
+        },
       ),
     ],
   );

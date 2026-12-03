@@ -7,6 +7,7 @@ import 'package:soxin/records.dart';
 import 'package:soxin/store.dart';
 
 Future<void> _settle(WidgetTester tester) async {
+  await tester.pump();
   await tester.runAsync(
     () => Future<void>.delayed(const Duration(milliseconds: 50)),
   );
@@ -36,6 +37,25 @@ void main() {
         await store.saveEntry(
           Entry('water', 'water', dayKey(DateTime.now()), {'ml': 250}),
         );
+        final earlier = dayKey(shiftDay(DateTime.now(), -12));
+        await store.saveEntry(
+          Entry('earlier-water', 'water', earlier, {'ml': 150}),
+        );
+        await store.saveEntry(
+          Entry('breakfast', 'meal', dayKey(DateTime.now()), {
+            'slot': 'breakfast',
+            'note': '燕麦',
+            'kcal': 180,
+          }),
+        );
+        for (final (id, date, note) in [
+          ('profile-1', earlier, '海边'),
+          ('profile-2', dayKey(DateTime.now()), '公园'),
+        ]) {
+          await store.saveEntry(
+            Entry(id, 'profile', date, {'field': '散步地点', 'note': note}),
+          );
+        }
         await store.saveEntry(
           Entry('bill', 'finance', dayKey(DateTime.now()), {
             'direction': 'expense',
@@ -76,18 +96,40 @@ void main() {
       );
       await tester.tap(destination('数据'));
       await _settle(tester);
-      expect(find.text('今天的日记'), findsOneWidget);
-      const amount = '+250 mL';
-      await tester.scrollUntilVisible(
-        find.text(amount),
-        220,
-        scrollable: find.byType(Scrollable).first,
+      await _settle(tester);
+      expect(find.text('今天的日记'), findsNothing);
+      expect(find.text('身体测量'), findsNothing);
+      expect(find.text('燕麦'), findsOneWidget);
+      expect(find.text('250 mL'), findsOneWidget);
+      expect(find.byIcon(Icons.add), findsNothing);
+      final charts = find.byWidgetPredicate(
+        (widget) => widget is Semantics && widget.properties.label == '饮水量折线图',
       );
+      expect(charts, findsOneWidget);
+      final earlier = dayKey(shiftDay(DateTime.now(), -12));
+      expect(find.text(earlier), findsWidgets);
+      await tester.tap(find.text('7 天'));
+      await _settle(tester);
+      expect(find.text(earlier), findsNothing);
+      expect(find.text(dayKey(shiftDay(DateTime.now(), -6))), findsWidgets);
+      await tester.tap(find.text('饮水'));
+      await _settle(tester);
       await tester.runAsync(() async {
-        await tester.tap(find.text(amount));
+        await tester.tap(find.widgetWithText(ActionChip, '250 mL'));
         await Future<void>.delayed(const Duration(milliseconds: 50));
-        expect(await store.entries(kind: 'water'), hasLength(2));
+        expect(await store.entries(kind: 'water'), hasLength(3));
       });
+      await _settle(tester);
+      expect(find.text('500 mL'), findsOneWidget);
+      await tester.tap(find.text('个人资料与历史'));
+      await _settle(tester);
+      expect(find.text('散步地点 · 公园'), findsOneWidget);
+      expect(find.text('散步地点 · 海边'), findsOneWidget);
+      expect(find.text('$earlier · 历史'), findsOneWidget);
+      await tester.tap(find.byTooltip('设置'));
+      await _settle(tester);
+      expect(find.text('个人资料与历史'), findsNothing);
+      await tester.binding.handlePopRoute();
       await _settle(tester);
       await tester.tap(find.text('财务'));
       await _settle(tester);

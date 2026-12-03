@@ -1,6 +1,6 @@
 # SoXin (素心)
 
-SoXin is a standalone Flutter app for Android and iOS. The bottom navigation has Chat and Data. Chat offers General, Health, and Finance projects with separate conversation histories. Health shows today's diary totals. Finance charts six months of income and expenses for one currency at a time. The Data tab contains the editable health diary and read-only finance statements. Add or update finance records by confirming a proposal in Chat.
+SoXin is a standalone Flutter app for Android and iOS. The bottom navigation has Chat and Data. Chat offers General, Health, and Finance projects with separate conversation histories. Health shows today's diary totals. Finance charts six months of income and expenses for one currency at a time. The Data tab contains an editable health diary with inline trends, read-only finance statements, and editable personal profile and history. Add or update finance records by confirming a proposal in Chat.
 
 Records and conversations live in the app's private SQLite database. Data, history, and CSV backup work offline. Chat uses the HTTPS provider configured in Settings.
 

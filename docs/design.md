@@ -1,12 +1,12 @@
 # SoXin mobile design
 
-SoXin runs on Android and iOS from one Flutter codebase. Chat and Data are the two tabs. The Data tab contains the health diary and monthly finance statements. Provider configuration, sex, period visibility, local model permissions, and file backup are in Settings.
+SoXin runs on Android and iOS from one Flutter codebase. Chat and Data are the two tabs. The Data tab contains the health diary, monthly finance statements, and editable personal profile and history. Provider configuration, sex, period visibility, local model permissions, and file backup are in Settings.
 
 ## Storage and health
 
 Drift manages one SQLite database in the app's private application support directory. Records have stable IDs, date keys, revisions, and UTC audit timestamps. The storage layer validates manual entries, imports, and model proposals. A current profile field has a unique SQLite index. A replacement archives the previous value and adds the new one in one transaction.
 
-Health groups meals by slot and logs water as dated events. Sleep uses the wake date. Body records carry a measurement type and fixed unit. A chart uses stored observations and breaks its line on missing days. The calorie rollup retains known calories and marks partial days. Female is the default condition for showing the period card. An explicit visibility preference takes precedence.
+Health groups meals by slot and logs water as dated events. The daily grid puts five meal slots on the first row and daily water and sleep totals on the second. Tapping a cell opens entry or editing. Sleep uses the wake date. Body records carry a measurement type and fixed unit and are available from their respective trend cards. Inline charts share a range ending on the selected diary date. Choose 7 days, 30 days, or the default three calendar months. If the first charted health record falls in the range, the chart starts on that date. A chart uses stored observations and breaks its line on missing days. The calorie rollup retains known calories and marks partial days. Female is the default condition for showing the period entry. An explicit visibility preference takes precedence.
 
 Finance totals integer minor units by month, currency, direction, and category. The Data tab shows read-only finance statements and category details. In-app finance changes go through confirmed model proposals. CSV restore and legacy import remain available. A legacy monthly total is allocated across its itemized amounts and an uncategorized remainder. If the itemized sum exceeds the total, the total stays uncategorized and the source breakdown remains attached for inspection.
 

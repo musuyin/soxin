@@ -236,16 +236,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           'show': '显示',
           'hide': '隐藏',
         }),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.person_outline),
-          title: const Text('个人资料与历史'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => Navigator.push(
-            context,
-            MaterialPageRoute<void>(builder: (_) => _Profile(widget.store)),
-          ),
-        ),
         _heading('模型与 API'),
         DropdownButtonFormField<ApiKind>(
           initialValue: provider,
@@ -377,66 +367,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: LinearProgressIndicator(),
           ),
       ],
-    ),
-  );
-}
-
-class _Profile extends StatefulWidget {
-  const _Profile(this.store);
-  final Store store;
-  @override
-  State<_Profile> createState() => _ProfileState();
-}
-
-class _ProfileState extends State<_Profile> {
-  late Future<List<Entry>> rows = widget.store.entries(kind: 'profile');
-
-  Future<void> _edit([Entry? existing]) async {
-    final changed = await editEntry(
-      context,
-      widget.store,
-      'profile',
-      existing == null ? DateTime.now() : parseDay(existing.day),
-      existing: existing,
-    );
-    if (changed && mounted) {
-      setState(() => rows = widget.store.entries(kind: 'profile'));
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('个人资料与历史'),
-      actions: [
-        IconButton(
-          onPressed: _edit,
-          icon: const Icon(Icons.add),
-          tooltip: '新建资料',
-        ),
-      ],
-    ),
-    body: FutureBuilder(
-      future: rows,
-      builder: (context, snapshot) {
-        if (snapshot.hasError) return const Center(child: Text('无法读取资料'));
-        if (!snapshot.hasData) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        if (snapshot.data!.isEmpty) return const Center(child: Text('暂无资料'));
-        return ListView(
-          children: [
-            for (final row in snapshot.data!)
-              ListTile(
-                title: Text(row.title),
-                subtitle: Text(
-                  '${row.day} · ${row.fields['archived'] == true ? '历史' : '当前'}',
-                ),
-                onTap: () => _edit(row),
-              ),
-          ],
-        );
-      },
     ),
   );
 }
