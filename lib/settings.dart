@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -10,6 +11,7 @@ import 'finance_records.dart' show financeTotal;
 import 'models.dart';
 import 'records.dart';
 import 'store.dart';
+import 'update_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen(this.store, this.initial, {super.key});
@@ -208,6 +210,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
     body: ListView(
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 30),
       children: [
+        if (Platform.isAndroid)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.system_update_outlined),
+            title: const Text('应用更新'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: busy
+                ? null
+                : () => Navigator.push<void>(
+                    context,
+                    MaterialPageRoute(builder: (_) => const UpdateScreen()),
+                  ),
+          ),
         _heading('个人设置'),
         _options('性别', 'sex', const {
           'unspecified': '未设置',

@@ -28,6 +28,12 @@ Mobile SoXin stores memory on the phone. Git synchronization is retired. CSV imp
 
 A read-only legacy exporter converts SQLite, the active legacy CSV generation, or a selected local CSV snapshot. The archived legacy design documents the source schemas. Validate legacy counts and money totals on a separate preview installation before changing the installed release.
 
+## Android updates
+
+Settings opens from the upper-right gear. Its Android update page checks the public SoXin GitHub release list on demand and includes published previews. Releases use numeric `vX.Y.Z` tags and assets named `SoXin-vX.Y.Z-android-ABI.apk`. Choose a newer version with an uploaded asset for a supported device ABI and a GitHub SHA-256 digest. The check sends no local records or API keys.
+
+The app downloads the APK to its private cache over HTTPS and verifies its size and digest. Before sharing it with the Android installer, verify the application ID, release version name, increasing version code, and signing certificate. The user grants install permission where required and confirms installation in Android. iOS distribution remains independent of the APK workflow.
+
 - [Mobile rebuild plan](mobile-rebuild-plan.md)
 - [Acceptance checklist](implementation-plan.md)
 - [Legacy design](../legacy/docs/design.md)

@@ -6,6 +6,8 @@ Records and conversations live in the app's private SQLite database. Data, histo
 
 Download the Android ARM64 preview APK from [GitHub Releases](https://github.com/musuyin/soxin/releases).
 
+On Android, open the settings gear in the upper-right corner and choose **应用更新 → 检查更新**. The checker includes published previews. After downloading a verified APK, choose **安装更新** and confirm in the Android installer. If Android asks for permission to install unknown apps, open the permission page from SoXin and return to install. Existing v0.2.0 installations need a one-time APK installation to add the updater.
+
 ## Run and test
 
 Use Flutter 3.47.7 with Dart 3.13.5. Android development uses JDK 17 and an Android SDK configured for Flutter.
