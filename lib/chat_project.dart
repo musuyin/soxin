@@ -19,7 +19,38 @@ enum ChatProject {
       'sleep',
       'body',
       'period',
+      'workout',
     }.contains(kind),
     ChatProject.finance => kind == 'finance',
+  };
+}
+
+enum SessionRefresh {
+  never('不刷新'),
+  daily('每天'),
+  weekly('每周'),
+  monthly('每月');
+
+  const SessionRefresh(this.label);
+  final String label;
+
+  static String key(ChatProject project) => 'chat_refresh_${project.name}';
+
+  static SessionRefresh setting(
+    ChatProject project,
+    Map<String, String> prefs,
+  ) =>
+      values.where((item) => item.name == prefs[key(project)]).firstOrNull ??
+      switch (project) {
+        ChatProject.general => never,
+        ChatProject.health => daily,
+        ChatProject.finance => monthly,
+      };
+
+  DateTime? periodStart(DateTime time) => switch (this) {
+    never => null,
+    daily => DateTime(time.year, time.month, time.day),
+    weekly => DateTime(time.year, time.month, time.day - time.weekday + 1),
+    monthly => DateTime(time.year, time.month),
   };
 }

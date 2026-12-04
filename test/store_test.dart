@@ -8,9 +8,55 @@ import 'package:soxin/chat_project.dart';
 import 'package:soxin/finance_records.dart';
 import 'package:soxin/records.dart';
 import 'package:soxin/store.dart';
+import 'package:soxin/turn_photo.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  test('retry history ends at the requested turn in a long thread', () async {
+    final store = Store(NativeDatabase.memory());
+    addTearDown(store.close);
+    final thread = await store.createConversation('Synthetic thread');
+    const created = '2026-03-02T09:00:00.000Z';
+    await store.importCsv([
+      for (var i = 0; i < 30; i++)
+        BackupRow('turn', 'turn-${i.toString().padLeft(2, '0')}', created, {
+          'conversation': thread,
+          'input': 'Input $i',
+          'reply': i == 12 || i == 14 ? null : 'Reply $i',
+        }),
+    ]);
+    final history = await store.historyBefore(thread, created, 'turn-14');
+    expect(history.map((row) => row.input), [
+      for (var i = 3; i < 14; i++)
+        if (i != 12) 'Input $i',
+    ]);
+  });
+
+  test('conversation refresh defaults and local calendar boundaries', () {
+    expect(
+      SessionRefresh.setting(ChatProject.general, {}),
+      SessionRefresh.never,
+    );
+    expect(
+      SessionRefresh.setting(ChatProject.health, {}),
+      SessionRefresh.daily,
+    );
+    expect(
+      SessionRefresh.setting(ChatProject.finance, {}),
+      SessionRefresh.monthly,
+    );
+    expect(
+      SessionRefresh.setting(ChatProject.finance, {
+        'chat_refresh_finance': 'weekly',
+      }),
+      SessionRefresh.weekly,
+    );
+    final time = DateTime(2026, 12, 1, 18);
+    expect(SessionRefresh.daily.periodStart(time), DateTime(2026, 12, 1));
+    expect(SessionRefresh.weekly.periodStart(time), DateTime(2026, 11, 30));
+    expect(SessionRefresh.monthly.periodStart(time), DateTime(2026, 12, 1));
+    expect(SessionRefresh.never.periodStart(time), isNull);
+  });
   test(
     'records persist offline and chart distinguishes zero, partial and missing',
     () async {
@@ -44,7 +90,9 @@ void main() {
       final points = trendPoints(rows, 'kcal', DateTime(2026, 9, 4), 7);
       expect(points[4].value, 0);
       expect(points[4].partial, true);
-      expect(points[5].value, isNull);
+      expect(points[3].value, isNull);
+      expect(points[5].value, 0);
+      expect(points[5].carried, isTrue);
       expect(rows.first.sleepHours, 7.5);
     },
   );
@@ -100,13 +148,15 @@ void main() {
         thread,
         'photo',
         '{}',
-        photo: Uint8List.fromList([1, 2, 3]),
-        mime: 'image/png',
+        photos: [
+          TurnPhoto('image/png', Uint8List.fromList([1, 2, 3])),
+          TurnPhoto('image/jpeg', Uint8List.fromList([4, 5, 6])),
+        ],
       );
       await source.finishTurn('turn', 'reply', []);
       final csv = await source.exportCsv();
       final rows = parseBackup(csv);
-      expect(await target.importCsv(rows), 4);
+      expect(await target.importCsv(rows), 5);
       expect(await target.importCsv(rows), 0);
       final transactions = await target.entries(
         kind: 'finance',
@@ -117,7 +167,12 @@ void main() {
       expect(financeTotal(transactions).net, -1250);
       expect(amountText(1250, 'CNY'), '12.50');
       expect(amountText(1250, 'JPY'), '1250');
-      expect((await target.turn('turn'))['photo'], [1, 2, 3]);
+      final photos = (await target.turn('turn'))['photos'] as List<TurnPhoto>;
+      expect(photos.map((photo) => photo.mime), ['image/png', 'image/jpeg']);
+      expect(photos.map((photo) => photo.bytes), [
+        [1, 2, 3],
+        [4, 5, 6],
+      ]);
       expect((await target.turn('turn'))['project'], 'finance');
       expect(await target.exportCsv(), csv);
       await target.importCsv([
@@ -158,6 +213,7 @@ void main() {
       CREATE TABLE photos (turn_id TEXT PRIMARY KEY NOT NULL, mime TEXT NOT NULL, bytes BLOB NOT NULL);
       INSERT INTO conversations VALUES ('legacy', 'Old chat', '2026-12-01T00:00:00Z');
       INSERT INTO turns VALUES ('message', 'legacy', 'Test', 'Saved reply');
+      INSERT INTO photos VALUES ('message', 'image/png', X'010203');
       PRAGMA user_version = 1;
     ''');
       final store = Store(NativeDatabase.opened(db));
@@ -168,6 +224,12 @@ void main() {
       );
       expect(await store.conversations(project: ChatProject.finance), isEmpty);
       expect((await store.turn('message'))['reply'], 'Saved reply');
+      expect(
+        ((await store.turn('message'))['photos'] as List<TurnPhoto>)
+            .single
+            .bytes,
+        [1, 2, 3],
+      );
       final thread = await store.createConversation(
         'New project',
         project: ChatProject.finance,
@@ -178,6 +240,71 @@ void main() {
       );
     },
   );
+
+  test(
+    'daily water overrides legacy events and rejects a stale proposal',
+    () async {
+      final store = Store(NativeDatabase.memory());
+      addTearDown(store.close);
+      const day = '2026-12-01';
+      await store.saveEntry(
+        const Entry('old-water-1', 'water', day, {'ml': 150}),
+      );
+      await store.saveEntry(
+        const Entry('old-water-2', 'water', day, {'ml': 100}),
+      );
+      Future<Entry> daily() async =>
+          (await store.entries(kind: 'water')).single;
+      expect((await daily()).fields['ml'], 250);
+      final conversation = await store.createConversation('Synthetic');
+      await store.addTurn('draft-water', conversation, 'Add water', '{}');
+      await store.finishTurn('draft-water', 'Synthetic reply', [
+        Entry(waterRecordId(day), 'water', day, {
+          'ml': 350,
+          'previous_ml': 250,
+        }),
+      ]);
+      await store.changeWater(day, 250, add: true);
+      await expectLater(
+        store.decide('draft-water', accept: true),
+        throwsStateError,
+      );
+      await Future.wait([
+        store.changeWater(day, 150, add: true),
+        store.changeWater(day, 250, add: true),
+      ]);
+      final result = await daily();
+      expect(result.fields['ml'], 900);
+      expect(result.revision, 3);
+      await store.changeWater(day, 0);
+      expect((await daily()).fields['ml'], 0);
+      final days = parseBackup(await store.exportCsv())
+          .where((row) => row.type == 'record' && row.id == waterRecordId(day));
+      expect(days.single.record.fields['ml'], 0);
+    },
+  );
+
+  test('BMI uses measurements by date and metabolism requires age and sex', () {
+    const measurements = [
+      Entry('weight-old', 'body', '2026-10-31', {
+        'metric': 'weight',
+        'value': 70,
+      }),
+      Entry('height', 'body', '2026-11-02', {'metric': 'height', 'value': 175}),
+      Entry('weight-new', 'body', '2026-11-03', {
+        'metric': 'weight',
+        'value': 72,
+      }),
+    ];
+    final points = trendPoints(measurements, 'bmi', DateTime(2026, 11, 4), 4);
+    expect(points.first.value, isNull);
+    expect(points[1].value, closeTo(22.86, 0.01));
+    expect(points[2].value, closeTo(23.51, 0.01));
+    expect(points[3].value, points[2].value);
+    expect(points[3].carried, isTrue);
+    expect(restingEnergy(70, 175, 30, 'male'), 1648.75);
+    expect(restingEnergy(70, 175, null, 'male'), isNull);
+  });
 
   test('six month chart crosses years, skips empty months and keeps currencies separate', () {
     Entry row(

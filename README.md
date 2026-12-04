@@ -4,6 +4,12 @@ SoXin is a standalone Flutter app for Android and iOS. The bottom navigation has
 
 Records and conversations live in the app's private SQLite database. Data, history, and CSV backup work offline. Chat uses the HTTPS provider configured in Settings.
 
+Chat opens at the latest messages, supports up to eight photos in one turn, and renders replies as selectable Markdown. Configure each project's conversation refresh frequency in **设置 → 会话刷新**. General keeps its session by default, Health starts a new session each day, and Finance starts a new session each month.
+
+In Data, tap a meal slot, water, or workout tile to see or edit the day's details. BMI uses the recorded height and weight. Set sex and birth date in **设置 → 个人设置** for the daily resting energy estimate.
+
+In **数据 → 财务**, choose a month and currency to view the balance. Tap an income or expense category to see its subtotal and individual transactions. When that month has no entries in the selected currency, the statement shows an empty state.
+
 Download the Android ARM64 preview APK from [GitHub Releases](https://github.com/musuyin/soxin/releases).
 
 On Android, open the settings gear in the upper-right corner and choose **应用更新 → 检查更新**. The checker includes published previews. After downloading a verified APK, choose **安装更新** and confirm in the Android installer. If Android asks for permission to install unknown apps, open the permission page from SoXin and return to install. Existing v0.2.0 installations need a one-time APK installation to add the updater.
@@ -21,7 +27,7 @@ flutter build apk --release --target-platform android-arm64 --split-per-abi
 
 The Android preview uses app ID `app.soxin.soxin` and can be installed alongside the legacy Android app. The current Gradle configuration signs local previews with the debug key. For local development with an attached phone, use `flutter run -d <android-device-id>`. Android acceptance covers airplane-mode entry, process restart, CSV through the platform picker, and a synthetic photo conversation. See the [acceptance checklist](docs/implementation-plan.md).
 
-The Windows build was verified with cached Gradle and Flutter artifacts using `android\gradlew.bat -p android :app:assembleRelease --offline -Ptarget-platform=android-arm64 -Psplit-per-abi=true -Ptarget=lib/main.dart` after Flutter initialized the Android wrapper and local SDK paths. The APK is under `build/app/outputs/flutter-apk/`. Device acceptance is pending.
+On Windows, the split build can also run from a prepared Flutter checkout with the Gradle wrapper and dependencies already cached. Set `ANDROID_HOME` to the Android SDK. If the Gradle cache is in a custom location, set `GRADLE_USER_HOME` to the directory containing its `wrapper` and `caches` folders. From PowerShell, run `android\gradlew.bat -p android :app:assembleRelease --offline '-Ptarget-platform=android-arm64,android-x64' '-Psplit-per-abi=true'`. The APKs are under `build/app/outputs/apk/release/`.
 
 The iOS project includes the camera and photo library permissions and Keychain configuration. On macOS with Xcode, configure the Runner signing team and run `flutter run -d <ios-device-id>`. iOS build and device checks remain pending. [Flutter iOS setup](https://docs.flutter.dev/platform-integration/ios/setup)
 

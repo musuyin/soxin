@@ -21,22 +21,29 @@ FinanceTotal financeTotal(Iterable<Entry> entries) {
   return FinanceTotal(income, expense);
 }
 
-Map<String, List<Entry>> financeCategories(
+class FinanceCategory {
+  FinanceCategory(this.name);
+
+  final String name;
+  final entries = <Entry>[];
+  int minor = 0;
+}
+
+List<FinanceCategory> financeCategories(
   Iterable<Entry> rows,
   String direction,
 ) {
-  final result = <String, List<Entry>>{};
+  final result = <String, FinanceCategory>{};
   for (final row in rows.where((row) => row.fields['direction'] == direction)) {
-    (result[row.fields['category'] as String] ??= []).add(row);
+    final name = row.fields['category'] as String;
+    final category = result[name] ??= FinanceCategory(name);
+    category.entries.add(row);
+    category.minor += row.fields['minor'] as int;
   }
-  int amount(List<Entry> items) =>
-      items.fold(0, (sum, row) => sum + (row.fields['minor'] as int));
-  final sorted = result.entries.toList()
-    ..sort((a, b) {
-      final byAmount = amount(b.value).compareTo(amount(a.value));
-      return byAmount == 0 ? a.key.compareTo(b.key) : byAmount;
-    });
-  return Map.fromEntries(sorted);
+  return result.values.toList()..sort((a, b) {
+    final byAmount = b.minor.compareTo(a.minor);
+    return byAmount == 0 ? a.name.compareTo(b.name) : byAmount;
+  });
 }
 
 class FinanceMonth {

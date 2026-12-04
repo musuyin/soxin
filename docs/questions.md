@@ -123,3 +123,13 @@ Answer: Store memory on the phone in SQLite. Retire Git synchronization. Use CSV
 How should navigation and finance entry work in v0.2.0?
 
 Answer: Keep Chat and Data as the two tabs. Chat includes General, Health, and Finance projects. Health summarizes today and Finance charts six months of income and expenses. Keep finance statements readable in Data and process finance changes through AI.
+
+### Conversation refresh
+
+Answer: Set refresh separately for General, Health, and Finance. Offer never, daily, weekly, and monthly. Default to never for General, daily for Health, and monthly for Finance.
+
+### Long iOS background replies
+
+Should long-running iOS replies be handed off to a service that can continue processing after the operating system suspends local execution?
+
+Answer:

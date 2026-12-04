@@ -1,11 +1,12 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:image_picker/image_picker.dart';
 
-import 'backup.dart';
 import 'chat_project.dart';
 import 'edit_entry.dart';
 import 'models.dart';
@@ -13,6 +14,7 @@ import 'project_overview.dart';
 import 'records.dart';
 import 'store.dart';
 import 'turns.dart';
+import 'turn_photo.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen(
@@ -36,36 +38,49 @@ class ChatScreen extends StatefulWidget {
 }
 
 class _ChatScreenState extends State<ChatScreen> {
+  static const _pageSize = 24;
   final input = TextEditingController();
   final scroll = ScrollController();
   final picker = ImagePicker();
   String? conversation;
-  Uint8List? photo;
-  String? mime;
+  List<TurnPhoto> photos = [];
   List<Map<String, dynamic>> threads = [];
   List<Map<String, dynamic>> messages = [];
   bool busy = false;
   bool loading = true;
   bool composingNew = false;
   String? activeId;
+  ModelRequestStage? requestStage;
+  bool picking = false;
+  (SessionRefresh, DateTime?)? sessionPeriod;
+  Timer? midnight;
+  late final AppLifecycleListener lifecycle;
   int recordsRefresh = 0;
   int loadSequence = 0;
+  int turnLimit = _pageSize;
+  bool hasOlderTurns = false;
 
   @override
   void initState() {
     super.initState();
-    _load(latest: widget.project == ChatProject.general);
+    lifecycle = AppLifecycleListener(
+      onResume: () {
+        _scheduleRefresh();
+        if (widget.active && !busy) _load();
+      },
+    );
+    _scheduleRefresh();
+    _load(latest: true);
     if (widget.restorePhoto && Platform.isAndroid) _restoreImage();
   }
 
   @override
   void didUpdateWidget(covariant ChatScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.active && oldWidget.refresh != widget.refresh && !busy) _load();
-    if (!oldWidget.active &&
-        widget.active &&
-        widget.project != ChatProject.general) {
-      _scrollTo(latest: false);
+    if (widget.active &&
+        !busy &&
+        (!oldWidget.active || oldWidget.refresh != widget.refresh)) {
+      _load(latest: !oldWidget.active);
     }
   }
 
@@ -73,27 +88,41 @@ class _ChatScreenState extends State<ChatScreen> {
   void dispose() {
     input.dispose();
     scroll.dispose();
+    midnight?.cancel();
+    lifecycle.dispose();
     super.dispose();
   }
 
   Future<void> _load({bool latest = false}) async {
     final request = ++loadSequence;
     try {
+      final prefs = await widget.store.preferences();
       final all = await widget.store.conversations(project: widget.project);
-      final active =
-          conversation ??
-          (composingNew ? null : all.firstOrNull?['id'] as String?);
+      final period = _period(prefs);
+      final changed = sessionPeriod != null && sessionPeriod != period;
+      final active = changed || (conversation == null && !composingNew)
+          ? _latestInPeriod(all, period.$2)
+          : conversation;
+      final limit = changed ? _pageSize : turnLimit;
       final rows = active == null
           ? <Map<String, dynamic>>[]
-          : await widget.store.turns(active);
+          : await widget.store.turns(
+              active,
+              limit: limit + 1,
+              photoCount: true,
+            );
       if (!mounted || request != loadSequence) return;
       setState(() {
         conversation = active;
+        if (changed) composingNew = false;
+        sessionPeriod = period;
         threads = all;
-        messages = rows;
+        turnLimit = limit;
+        hasOlderTurns = rows.length > limit;
+        messages = hasOlderTurns ? rows.sublist(1) : rows;
         loading = false;
       });
-      if (latest) _scrollTo(latest: true);
+      if (latest || changed) _scrollToLatest();
     } on Object catch (error) {
       if (!mounted || request != loadSequence) return;
       setState(() => loading = false);
@@ -101,30 +130,64 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  void _scrollTo({required bool latest}) =>
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && scroll.hasClients) {
-          scroll.jumpTo(latest ? scroll.position.maxScrollExtent : 0);
-        }
-      });
+  (SessionRefresh, DateTime?) _period(Map<String, String> prefs) {
+    final policy = SessionRefresh.setting(widget.project, prefs);
+    return (policy, policy.periodStart(DateTime.now()));
+  }
+
+  String? _latestInPeriod(List<Map<String, dynamic>> all, DateTime? start) {
+    final latest = all.firstOrNull;
+    if (latest == null ||
+        (start != null && DateTime.parse(latest['created']).isBefore(start))) {
+      return null;
+    }
+    return latest['id'];
+  }
+
+  void _scheduleRefresh() {
+    midnight?.cancel();
+    final now = DateTime.now();
+    final next = DateTime(now.year, now.month, now.day + 1);
+    midnight = Timer(next.difference(now), () {
+      _scheduleRefresh();
+      if (widget.active && !busy) _load();
+    });
+  }
+
+  void _scrollToLatest() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted && scroll.hasClients) {
+      scroll.jumpTo(0);
+    }
+  });
 
   Future<void> _restoreImage() async {
+    picking = true;
     try {
       final result = await picker.retrieveLostData();
-      final file = result.files?.firstOrNull;
-      if (file != null) await _setPhoto(file);
+      if (result.exception != null) throw result.exception!;
+      await _addPhotos(result.files ?? []);
     } on Object catch (error) {
       if (mounted) showError(context, error);
+    } finally {
+      if (mounted) setState(() => picking = false);
     }
   }
 
-  Future<void> _setPhoto(XFile file) async {
-    if (await file.length() > maxPhotoBytes) {
-      throw const FormatException('照片须小于 5 MB');
+  Future<void> _addPhotos(List<XFile> files) async {
+    if (files.isEmpty) return;
+    if (files.length + photos.length > maxTurnPhotos) {
+      throw const FormatException('一条消息最多发送 8 张照片');
     }
-    final bytes = await file.readAsBytes();
-    if (bytes.isEmpty || bytes.length > maxPhotoBytes) {
-      throw const FormatException('照片格式或大小无效');
+    final added = <TurnPhoto>[];
+    for (final file in files) {
+      added.add(await _readPhoto(file));
+    }
+    if (mounted) setState(() => photos.addAll(added));
+  }
+
+  Future<TurnPhoto> _readPhoto(XFile file) async {
+    if (await file.length() > maxPhotoBytes) {
+      throw const FormatException('单张照片须在 5 MiB 以内');
     }
     final name = file.name.toLowerCase();
     final type =
@@ -138,56 +201,64 @@ class _ChatScreenState extends State<ChatScreen> {
             : name.endsWith('.jpg') || name.endsWith('.jpeg')
             ? 'image/jpeg'
             : '');
-    if (!photoTypes.contains(type)) {
-      throw const FormatException('请选择 JPEG、PNG、GIF 或 WebP 照片');
-    }
-    if (mounted) {
-      setState(() {
-        photo = bytes;
-        mime = type;
-      });
-    }
+    return TurnPhoto(type, await file.readAsBytes())..validate();
   }
 
   Future<void> _pickPhoto() async {
-    final source = await showModalBottomSheet<ImageSource>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.photo_library_outlined),
-              title: const Text('从相册选择'),
-              onTap: () => Navigator.pop(context, ImageSource.gallery),
-            ),
-            ListTile(
-              leading: const Icon(Icons.photo_camera_outlined),
-              title: const Text('拍照'),
-              onTap: () => Navigator.pop(context, ImageSource.camera),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (source == null || !mounted) return;
+    if (picking || busy) return;
+    setState(() => picking = true);
     try {
-      final file = await picker.pickImage(
-        source: source,
-        maxWidth: 1600,
-        maxHeight: 1600,
-        imageQuality: 85,
+      final source = await showModalBottomSheet<ImageSource>(
+        context: context,
+        showDragHandle: true,
+        builder: (context) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.photo_library_outlined),
+                title: const Text('从相册选择'),
+                onTap: () => Navigator.pop(context, ImageSource.gallery),
+              ),
+              ListTile(
+                leading: const Icon(Icons.photo_camera_outlined),
+                title: const Text('拍照'),
+                onTap: () => Navigator.pop(context, ImageSource.camera),
+              ),
+            ],
+          ),
+        ),
       );
-      if (file != null) await _setPhoto(file);
+      if (source == null || !mounted) return;
+      final remaining = maxTurnPhotos - photos.length;
+      if (source == ImageSource.gallery && remaining > 1) {
+        await _addPhotos(
+          await picker.pickMultiImage(
+            maxWidth: 1600,
+            maxHeight: 1600,
+            imageQuality: 85,
+            limit: remaining,
+          ),
+        );
+      } else {
+        final file = await picker.pickImage(
+          source: source,
+          maxWidth: 1600,
+          maxHeight: 1600,
+          imageQuality: 85,
+        );
+        if (file != null) await _addPhotos([file]);
+      }
     } on Object catch (error) {
       if (mounted) showError(context, error);
+    } finally {
+      if (mounted) setState(() => picking = false);
     }
   }
 
   Future<void> _send() async {
     final text = input.text.trim();
-    if (busy || (text.isEmpty && photo == null)) return;
+    if (busy || picking || (text.isEmpty && photos.isEmpty)) return;
     if (text.length > 8000) {
       showError(context, const FormatException('消息须少于 8000 个字符'));
       return;
@@ -196,38 +267,54 @@ class _ChatScreenState extends State<ChatScreen> {
     setState(() {
       busy = true;
       activeId = id;
+      requestStage = null;
     });
     try {
+      await widget.coordinator.background.start();
       final prefs = await widget.store.preferences();
       final models = ModelSettings.fromMap(prefs);
       final title = text.isEmpty
           ? '照片对话'
           : String.fromCharCodes(text.runes.take(24));
-      final current =
-          conversation ??
-          await widget.store.createConversation(title, project: widget.project);
-      await widget.store.addTurn(
-        id,
-        current,
-        text,
-        jsonEncode(models.values),
-        photo: photo,
-        mime: mime,
-      );
+      final period = _period(prefs);
+      final selected = sessionPeriod == period
+          ? conversation
+          : _latestInPeriod(
+              await widget.store.conversations(project: widget.project),
+              period.$2,
+            );
+      final current = await widget.store.transaction(() async {
+        final thread =
+            selected ??
+            await widget.store.createConversation(
+              title,
+              project: widget.project,
+            );
+        await widget.store.addTurn(
+          id,
+          thread,
+          text,
+          jsonEncode(models.values),
+          photos: photos,
+        );
+        return thread;
+      });
       if (mounted) {
         input.clear();
         setState(() {
           conversation = current;
+          if (selected != current) turnLimit = _pageSize;
+          sessionPeriod = period;
           composingNew = false;
-          photo = null;
-          mime = null;
+          photos = [];
         });
         await _load(latest: true);
       }
-      await widget.coordinator.run(id);
+      await widget.coordinator.run(id, onStage: _stage);
     } on Object catch (error) {
       if (mounted) showError(context, error);
     } finally {
+      await widget.coordinator.background.stop();
       if (mounted) {
         setState(() {
           busy = false;
@@ -243,16 +330,19 @@ class _ChatScreenState extends State<ChatScreen> {
     setState(() {
       busy = true;
       activeId = id;
+      requestStage = null;
     });
     try {
+      await widget.coordinator.background.start();
       if (useCurrent) {
         final prefs = ModelSettings.fromMap(await widget.store.preferences());
         await widget.store.changeTurnSettings(id, prefs.values);
       }
-      await widget.coordinator.run(id);
+      await widget.coordinator.run(id, onStage: _stage);
     } on Object catch (error) {
       if (mounted) showError(context, error);
     } finally {
+      await widget.coordinator.background.stop();
       if (mounted) {
         setState(() {
           busy = false;
@@ -263,17 +353,21 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  void _stage(ModelRequestStage value) {
+    if (mounted) setState(() => requestStage = value);
+  }
+
   void _newConversation() {
     loadSequence++;
     input.clear();
     setState(() {
       conversation = null;
+      turnLimit = _pageSize;
+      hasOlderTurns = false;
       composingNew = true;
       messages = [];
-      photo = null;
-      mime = null;
+      photos = [];
     });
-    _scrollTo(latest: false);
   }
 
   Future<void> _history() async {
@@ -303,10 +397,10 @@ class _ChatScreenState extends State<ChatScreen> {
     if (id == null || !mounted) return;
     setState(() {
       conversation = id;
+      turnLimit = _pageSize;
       composingNew = false;
       input.clear();
-      photo = null;
-      mime = null;
+      photos = [];
     });
     await _load(latest: true);
   }
@@ -329,7 +423,16 @@ class _ChatScreenState extends State<ChatScreen> {
     final pending = row['reply'] != null && row['decision'] == null
         ? widget.store.pendingProposals(row)
         : <Entry>[];
-    final photo = row['photo'] as Uint8List?;
+    final photoCount = row['photo_count'] as int;
+    final status = row['reply'] != null
+        ? '发送成功'
+        : activeId == id
+        ? switch (requestStage) {
+            null => '发送中',
+            ModelRequestStage.waiting => '等待回复',
+            ModelRequestStage.accepted => '发送成功 · 等待回复',
+          }
+        : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -343,30 +446,34 @@ class _ChatScreenState extends State<ChatScreen> {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (photo != null)
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
-                      child: Image.memory(
-                        photo,
-                        width: 172,
-                        height: 172,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) => const Text('照片无法显示'),
-                      ),
+                  if (photoCount > 0)
+                    _TurnAttachments(
+                      key: ValueKey((id, photoCount)),
+                      store: widget.store,
+                      turn: id,
+                      count: photoCount,
+                      thumbnail: _thumbnail,
                     ),
                   if (row['input'] != '') SelectableText(row['input']),
-                  if ((row['legacy_photo_count'] as int? ?? 0) >
-                      (photo == null ? 0 : 1))
+                  if ((row['legacy_photo_count'] as int? ?? 0) > photoCount)
                     const Text('部分旧版照片不可用'),
                 ],
               ),
             ),
           ),
         ),
+        if (status != null)
+          Align(
+            alignment: Alignment.centerRight,
+            child: Semantics(
+              liveRegion: activeId == id,
+              child: Text(status, style: theme.textTheme.labelSmall),
+            ),
+          ),
         if (row['reply'] != null)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 14),
-            child: SelectableText(row['reply']),
+            child: _reply(row['reply']),
           )
         else if (row['legacy_photo_count'] != null)
           const ListTile(dense: true, title: Text('旧版会话未完成'))
@@ -460,6 +567,61 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
+  Widget _reply(String text) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return SelectionArea(
+      child: MarkdownBody(
+        data: text,
+        imageBuilder: (_, _, alt) => Text(alt ?? '图片'),
+        onTapLink: (_, href, _) async {
+          final uri = Uri.tryParse(href ?? '');
+          if (uri == null ||
+              uri.host.isEmpty ||
+              !['https', 'http'].contains(uri.scheme)) {
+            return;
+          }
+          await Clipboard.setData(ClipboardData(text: href!));
+          if (mounted) {
+            ScaffoldMessenger.of(context)
+                .showSnackBar(const SnackBar(content: Text('链接已复制')));
+          }
+        },
+        styleSheet: MarkdownStyleSheet.fromTheme(theme).copyWith(
+          p: theme.textTheme.bodyMedium?.copyWith(height: 1.55),
+          h1: theme.textTheme.titleLarge,
+          h2: theme.textTheme.titleMedium,
+          h3: theme.textTheme.titleSmall,
+          blockSpacing: 12,
+          code: TextStyle(
+            fontFamily: 'monospace',
+            backgroundColor: colors.surfaceContainerHigh,
+          ),
+          codeblockDecoration: BoxDecoration(
+            color: colors.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          blockquoteDecoration: BoxDecoration(
+            color: colors.surfaceContainerLow,
+            border: Border(left: BorderSide(color: colors.primary, width: 3)),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _thumbnail(TurnPhoto photo, double size) => ClipRRect(
+    borderRadius: BorderRadius.circular(8),
+    child: Image.memory(
+      photo.bytes,
+      width: size,
+      height: size,
+      fit: BoxFit.cover,
+      cacheWidth: (size * MediaQuery.devicePixelRatioOf(context)).round(),
+      errorBuilder: (_, _, _) => const Icon(Icons.broken_image_outlined),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) => Column(
     children: [
@@ -479,13 +641,13 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             ),
             TextButton.icon(
-              onPressed: busy || loading ? null : _history,
+              onPressed: busy || loading || picking ? null : _history,
               icon: const Icon(Icons.history),
               label: const Text('历史'),
             ),
             IconButton(
               tooltip: '新建对话',
-              onPressed: busy || loading ? null : _newConversation,
+              onPressed: busy || loading || picking ? null : _newConversation,
               icon: const Icon(Icons.edit_square),
             ),
           ],
@@ -494,9 +656,18 @@ class _ChatScreenState extends State<ChatScreen> {
       Expanded(
         child: loading
             ? const Center(child: CircularProgressIndicator())
-            : messages.isEmpty && widget.project == ChatProject.general
-            ? const Center(child: Text('发消息或照片开始对话'))
+            : messages.isEmpty
+            ? widget.project == ChatProject.general
+                  ? const Center(child: Text('发消息或照片开始对话'))
+                  : ListView(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 8,
+                      ),
+                      children: [_overview()],
+                    )
             : ListView.builder(
+                reverse: true,
                 controller: scroll,
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16,
@@ -504,36 +675,56 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
                 itemCount:
                     messages.length +
+                    (hasOlderTurns ? 1 : 0) +
                     (widget.project == ChatProject.general ? 0 : 1),
                 itemBuilder: (context, index) {
-                  if (widget.project == ChatProject.general) {
-                    return _message(messages[index]);
+                  if (index < messages.length) {
+                    final row = messages[messages.length - 1 - index];
+                    return KeyedSubtree(
+                      key: ValueKey(row['id']),
+                      child: _message(row),
+                    );
                   }
-                  if (index > 0) return _message(messages[index - 1]);
-                  return ProjectOverview(
-                    widget.store,
-                    widget.project,
-                    refresh: widget.refresh + recordsRefresh,
-                  );
+                  if (hasOlderTurns && index == messages.length) {
+                    return TextButton(
+                      onPressed: busy
+                          ? null
+                          : () {
+                              turnLimit += _pageSize;
+                              _load();
+                            },
+                      child: const Text('加载更早消息'),
+                    );
+                  }
+                  return _overview();
                 },
               ),
       ),
-      if (photo != null)
+      if (busy && !messages.any((row) => row['id'] == activeId))
+        const Text('发送中'),
+      if (photos.isNotEmpty)
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Row(
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 6,
             children: [
-              Image.memory(photo!, width: 52, height: 52, fit: BoxFit.cover),
-              IconButton(
-                tooltip: '移除照片',
-                onPressed: busy
-                    ? null
-                    : () => setState(() {
-                        photo = null;
-                        mime = null;
-                      }),
-                icon: const Icon(Icons.close),
-              ),
+              for (final (index, photo) in photos.indexed)
+                Stack(
+                  alignment: Alignment.topRight,
+                  children: [
+                    _thumbnail(photo, 62),
+                    IconButton.filledTonal(
+                      tooltip: '移除第 ${index + 1} 张照片',
+                      iconSize: 15,
+                      visualDensity: VisualDensity.compact,
+                      onPressed: busy || picking
+                          ? null
+                          : () => setState(() => photos.removeAt(index)),
+                      icon: const Icon(Icons.close),
+                    ),
+                  ],
+                ),
             ],
           ),
         ),
@@ -544,7 +735,10 @@ class _ChatScreenState extends State<ChatScreen> {
           children: [
             IconButton(
               tooltip: '添加照片',
-              onPressed: busy || loading ? null : _pickPhoto,
+              onPressed:
+                  busy || loading || picking || photos.length == maxTurnPhotos
+                  ? null
+                  : _pickPhoto,
               icon: const Icon(Icons.add_photo_alternate_outlined),
             ),
             Expanded(
@@ -564,7 +758,7 @@ class _ChatScreenState extends State<ChatScreen> {
             const SizedBox(width: 8),
             IconButton.filled(
               tooltip: '发送',
-              onPressed: busy || loading ? null : _send,
+              onPressed: busy || loading || picking ? null : _send,
               icon: const Icon(Icons.arrow_upward),
             ),
           ],
@@ -572,4 +766,56 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
     ],
   );
+
+  Widget _overview() => ProjectOverview(
+    widget.store,
+    widget.project,
+    key: ValueKey(dayKey(DateTime.now())),
+    refresh: widget.refresh + recordsRefresh,
+  );
+}
+
+class _TurnAttachments extends StatefulWidget {
+  const _TurnAttachments({
+    super.key,
+    required this.store,
+    required this.turn,
+    required this.count,
+    required this.thumbnail,
+  });
+
+  final Store store;
+  final String turn;
+  final int count;
+  final Widget Function(TurnPhoto, double) thumbnail;
+
+  @override
+  State<_TurnAttachments> createState() => _TurnAttachmentsState();
+}
+
+class _TurnAttachmentsState extends State<_TurnAttachments> {
+  late final photos = widget.store.turnPhotos(widget.turn);
+
+  @override
+  Widget build(BuildContext context) {
+    final size = widget.count == 1 ? 160.0 : 100.0;
+    return FutureBuilder(
+      future: photos,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) return const Text('无法读取照片');
+        final loaded = snapshot.data;
+        return Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          alignment: WrapAlignment.end,
+          children: loaded == null
+              ? List.generate(
+                  widget.count,
+                  (_) => SizedBox.square(dimension: size),
+                )
+              : [for (final photo in loaded) widget.thumbnail(photo, size)],
+        );
+      },
+    );
+  }
 }

@@ -131,6 +131,11 @@ class _EditorState extends State<_Editor> {
           fields['field'] = input('field');
           fields['tag'] = input('tag');
         case 'workout':
+          fields['title'] = input('title');
+          fields['kcal'] = input('kcal').isEmpty
+              ? null
+              : (num.tryParse(input('kcal')) ??
+                    (throw const FormatException('热量应为数字')));
         case 'activity':
           fields['title'] = input('title');
       }
@@ -255,9 +260,11 @@ class _EditorState extends State<_Editor> {
             if (kind == 'period') text('end', '结束日期', example: dayKey(day)),
             if (kind == 'profile') ...[
               text('field', '字段'),
-              text('tag', '标签（可选）'),
+              text('tag', '分类（可选）'),
             ],
             if (kind == 'workout' || kind == 'activity') text('title', '名称'),
+            if (kind == 'workout')
+              text('kcal', '消耗热量（kcal，可留空）', numeric: true),
             text('note', switch (kind) {
               'meal' => '餐食内容',
               'profile' => '内容',

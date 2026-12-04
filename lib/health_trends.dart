@@ -9,8 +9,8 @@ const _metrics = {
   'kcal': ('热量', 'kcal'),
   'water': ('饮水量', 'mL'),
   'sleep': ('睡眠时长', '小时'),
-  'height': ('身高', 'cm'),
   'weight': ('体重', 'kg'),
+  'bmi': ('BMI', 'kg/m²'),
   'chest': ('胸围', 'cm'),
   'waist': ('腰围', 'cm'),
   'hips': ('臀围', 'cm'),
@@ -58,7 +58,7 @@ class HealthTrends extends StatefulWidget {
 class _HealthTrendsState extends State<HealthTrends>
     with AutomaticKeepAliveClientMixin {
   _Range range = _Range.quarter;
-  late Future<(String?, List<Entry>)> records = _load();
+  late Future<(String?, List<Entry>, Map<String, String>)> records = _load();
 
   @override
   bool get wantKeepAlive => true;
@@ -71,17 +71,41 @@ class _HealthTrendsState extends State<HealthTrends>
     }
   }
 
-  Future<(String?, List<Entry>)> _load() async {
+  Future<(String?, List<Entry>, Map<String, String>)> _load() async {
     final from = dayKey(_Range.quarter.start(widget.end));
     final to = dayKey(widget.end);
-    final (first, rows) = await (
+    final before = dayKey(shiftDay(parseDay(from), -1));
+    Future<List<Entry>> previousDay(String kind) async {
+      final last = (await widget.store.entries(
+        kind: kind,
+        to: before,
+        limit: 1,
+        knownCalories: kind == 'meal',
+      )).firstOrNull;
+      return last == null
+          ? []
+          : widget.store.entries(kind: kind, from: last.day, to: last.day);
+    }
+
+    final (first, rows, prefs) = await (
       widget.store.firstHealthTrendDay(),
       Future.wait([
-        for (final kind in ['meal', 'water', 'sleep', 'body'])
+        for (final kind in ['meal', 'water', 'sleep']) ...[
           widget.store.entries(kind: kind, from: from, to: to),
+          previousDay(kind),
+        ],
+        widget.store.entries(kind: 'body', from: from, to: to),
+        for (final metric in bodyMetrics.keys)
+          widget.store.entries(
+            kind: 'body',
+            metric: metric,
+            to: before,
+            limit: 1,
+          ),
       ]),
+      widget.store.preferences(),
     ).wait;
-    return (first, rows.expand((group) => group).toList());
+    return (first, rows.expand((group) => group).toList(), prefs);
   }
 
   @override
@@ -112,12 +136,14 @@ class _HealthTrendsState extends State<HealthTrends>
               return ListTile(
                 title: const Text('无法读取趋势'),
                 trailing: TextButton(
-                  onPressed: () => setState(() => records = _load()),
+                  onPressed: () => setState(() {
+                    records = _load();
+                  }),
                   child: const Text('重试'),
                 ),
               );
             }
-            final (first, entries) = snapshot.data!;
+            final (first, entries, prefs) = snapshot.data!;
             final end = dayKey(widget.end);
             final requestedStart = dayKey(range.start(widget.end));
             final start =
@@ -132,9 +158,63 @@ class _HealthTrendsState extends State<HealthTrends>
                     .difference(DateTime.parse('${start}T00:00:00Z'))
                     .inDays +
                 1;
+            List<Entry> bodyRows(String metric) => [
+              for (final row in entries)
+                if (row.kind == 'body' && row.fields['metric'] == metric) row,
+            ];
+            final heights = bodyRows('height');
+            final height = trendPoints(
+              heights,
+              'height',
+              widget.end,
+              1,
+            ).single.value;
+            final weight = trendPoints(
+              entries,
+              'weight',
+              widget.end,
+              1,
+            ).single.value;
+            final birth = DateTime.tryParse(prefs['birth_date'] ?? '');
+            final age = birth == null
+                ? null
+                : widget.end.year -
+                      birth.year -
+                      (widget.end.month < birth.month ||
+                              (widget.end.month == birth.month &&
+                                  widget.end.day < birth.day)
+                          ? 1
+                          : 0);
+            final energy = height == null || weight == null
+                ? null
+                : restingEnergy(weight, height, age, prefs['sex']);
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                Card(
+                  child: ListTile(
+                    title: const Text('身高'),
+                    subtitle: Text(
+                      height == null ? '—' : '${valueText(height)} cm',
+                    ),
+                    trailing: const Icon(Icons.edit_outlined, size: 18),
+                    onTap: () => widget.onBodyRecords('height', heights),
+                  ),
+                ),
+                Card(
+                  child: ListTile(
+                    title: Text(
+                      energy == null
+                          ? '每日静息代谢参考'
+                          : '每日静息代谢参考 · ${energy.round()} kcal',
+                    ),
+                    subtitle: Text(
+                      energy == null
+                          ? '需要身高、体重，以及设置中的性别和出生日期（18 岁以上）'
+                          : 'Mifflin–St Jeor 公式估算',
+                    ),
+                  ),
+                ),
                 for (final MapEntry(key: metric, value: (label, unit))
                     in _metrics.entries)
                   _TrendCard(
@@ -143,13 +223,7 @@ class _HealthTrendsState extends State<HealthTrends>
                     unit: unit,
                     points: trendPoints(entries, metric, widget.end, days),
                     onOpenRecords: bodyMetrics.containsKey(metric)
-                        ? () => widget.onBodyRecords(metric, [
-                            for (final row in entries)
-                              if (row.kind == 'body' &&
-                                  row.fields['metric'] == metric &&
-                                  row.day.compareTo(start) >= 0)
-                                row,
-                          ])
+                        ? () => widget.onBodyRecords(metric, bodyRows(metric))
                         : null,
                   ),
               ],
@@ -221,7 +295,8 @@ class _TrendCardState extends State<_TrendCard> {
               Text('此区间没有记录', style: dateStyle)
             else ...[
               Text(
-                '${active.day} · $detail${active.partial ? '（部分）' : ''}',
+                '${active.day} · $detail${active.partial ? '（部分）' : ''}'
+                '${active.carried && value != null ? ' · 含沿用值' : ''}',
                 style: theme.textTheme.bodySmall,
               ),
               Semantics(

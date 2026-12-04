@@ -32,9 +32,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
       existing: existing,
     );
     if (changed && mounted) {
-      setState(() => rows = widget.store.entries(kind: 'profile'));
+      _reload();
     }
   }
+
+  void _reload() => setState(() {
+    rows = widget.store.entries(kind: 'profile');
+  });
 
   @override
   Widget build(BuildContext context) => Column(
@@ -50,22 +54,54 @@ class _ProfileScreenState extends State<ProfileScreen> {
         child: FutureBuilder(
           future: rows,
           builder: (context, snapshot) {
-            if (snapshot.hasError) return const Center(child: Text('无法读取资料'));
-            if (!snapshot.hasData) {
+            if (snapshot.connectionState != ConnectionState.done) {
               return const Center(child: CircularProgressIndicator());
+            }
+            if (snapshot.hasError) {
+              return Center(
+                child: TextButton(
+                  onPressed: _reload,
+                  child: const Text('无法读取资料，点击重试'),
+                ),
+              );
             }
             if (snapshot.data!.isEmpty) {
               return const Center(child: Text('暂无资料'));
             }
+            final byCategory = <String, List<Entry>>{};
+            for (final row in snapshot.data!) {
+              final tag = row.fields['tag'] as String;
+              (byCategory[tag.isEmpty ? '未分类' : tag] ??= []).add(row);
+            }
+            final categories = byCategory.keys.toList()..sort();
+            if (categories.remove('未分类')) categories.add('未分类');
             return ListView(
               children: [
-                for (final row in snapshot.data!)
-                  ListTile(
-                    title: Text(row.title),
-                    subtitle: Text(
-                      '${row.day} · ${row.fields['archived'] == true ? '历史' : '当前'}',
-                    ),
-                    onTap: () => _edit(row),
+                for (final category in categories)
+                  ExpansionTile(
+                    key: PageStorageKey(category),
+                    title: Text(category),
+                    initiallyExpanded: categories.length == 1,
+                    children: [
+                      for (final row
+                          in (byCategory[category]!..sort((a, b) {
+                            final byStatus =
+                                (a.fields['archived'] == true ? 1 : 0)
+                                    .compareTo(
+                                      b.fields['archived'] == true ? 1 : 0,
+                                    );
+                            return byStatus == 0
+                                ? b.day.compareTo(a.day)
+                                : byStatus;
+                          })))
+                        ListTile(
+                          title: Text(row.title),
+                          subtitle: Text(
+                            '${row.day} · ${row.fields['archived'] == true ? '历史' : '当前'}',
+                          ),
+                          onTap: () => _edit(row),
+                        ),
+                    ],
                   ),
               ],
             );

@@ -9,6 +9,7 @@ import 'package:soxin/chat_project.dart';
 import 'package:soxin/models.dart';
 import 'package:soxin/records.dart';
 import 'package:soxin/store.dart';
+import 'package:soxin/turn_photo.dart';
 import 'package:soxin/turns.dart';
 
 class FixtureModels implements ModelProvider {
@@ -24,6 +25,7 @@ class FixtureModels implements ModelProvider {
     String instructions,
     List<ModelMessage> messages, {
     bool json = false,
+    void Function(ModelRequestStage)? onStage,
   }) async {
     if (offline) throw StateError('Offline');
     models.add(model);
@@ -38,7 +40,7 @@ class FixtureModels implements ModelProvider {
       });
     }
     if (instructions.startsWith('Extract')) {
-      if (messages.last.image == null) return '{"proposals":[]}';
+      if (messages.last.images.isEmpty) return '{"proposals":[]}';
       final today = dayKey(DateTime.now());
       return jsonEncode({
         'proposals': [
@@ -57,7 +59,8 @@ class FixtureModels implements ModelProvider {
     }
     sawPhoto =
         sawPhoto ||
-        messages.last.image?.startsWith('data:image/png;base64,') == true;
+        messages.last.images.length == 2 &&
+            messages.last.images.first.startsWith('data:image/png;base64,');
     recalled = recalled || instructions.contains('Synthetic soup');
     return 'Fixture reply';
   }
@@ -73,6 +76,7 @@ class FinanceFixture implements ModelProvider {
     String instructions,
     List<ModelMessage> messages, {
     bool json = false,
+    void Function(ModelRequestStage)? onStage,
   }) async {
     prompts.add(instructions);
     if (instructions.startsWith('Plan')) {
@@ -105,6 +109,45 @@ class FinanceFixture implements ModelProvider {
 }
 
 void main() {
+  test('Health loads fresh daily totals without a retrieval query', () async {
+    final store = Store(NativeDatabase.memory());
+    addTearDown(store.close);
+    final models = FixtureModels();
+    final coordinator = Turns(store, (_) async => models);
+    final day = dayKey(DateTime.now());
+    final id = await store.createConversation(
+      'Synthetic',
+      project: ChatProject.health,
+    );
+    await store.saveEntry(
+      Entry('meal-today', 'meal', day, {
+        'slot': 'lunch',
+        'note': 'Synthetic rice',
+        'kcal': 220,
+      }),
+    );
+    await store.changeWater(day, 250);
+    await store.addTurn('health-first', id, 'Hello', '{}');
+    await coordinator.run('health-first');
+    await store.changeWater(day, 150, add: true);
+    await store.addTurn('health-second', id, 'Hello again', '{}');
+    await coordinator.run('health-second');
+    final chat = models.requests
+        .where((r) => r.instructions.startsWith('你是 SoXin'))
+        .toList();
+    expect(chat.first.instructions, contains('"waterMl":250'));
+    expect(chat.last.instructions, contains('"waterMl":400'));
+    expect(chat.last.instructions, contains('"knownIntakeKcal":220.0'));
+    await store.savePreferences({'read_health': 'false'});
+    await store.addTurn('health-disabled', id, 'Hello again', '{}');
+    await coordinator.run('health-disabled');
+    expect(
+      models.requests
+          .lastWhere((r) => r.instructions.startsWith('你是 SoXin'))
+          .instructions,
+      isNot(contains('health_today')),
+    );
+  });
   test('Finance applies AI edits only after confirmation and filters other domains', () async {
     final store = Store(NativeDatabase.memory());
     addTearDown(store.close);
@@ -164,8 +207,10 @@ void main() {
       first,
       'Record this',
       settings,
-      photo: Uint8List.fromList([1, 2, 3]),
-      mime: 'image/png',
+      photos: [
+        TurnPhoto('image/png', Uint8List.fromList([1, 2, 3])),
+        TurnPhoto('image/jpeg', Uint8List.fromList([4, 5, 6])),
+      ],
     );
     await coordinator.run('meal');
     expect((await store.turn('meal'))['error'], 'Offline');
@@ -325,11 +370,20 @@ void main() {
             200,
           );
         });
+        final stages = <ModelRequestStage>[];
         final output = await ModelApi(settings, 'fixture', client: client)
             .complete(settings.chatModel, 'fixture', [
-              (role: 'user', text: 'Test', image: 'data:image/png;base64,AQID'),
-            ]);
+              (
+                role: 'user',
+                text: 'Test',
+                images: [
+                  'data:image/png;base64,AQID',
+                  'data:image/jpeg;base64,BAUG',
+                ],
+              ),
+            ], onStage: stages.add);
         expect(output, 'OK');
+        expect(stages, ModelRequestStage.values);
       }
     },
   );

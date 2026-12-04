@@ -86,6 +86,7 @@ DateTime shiftDay(DateTime date, int days) =>
     DateTime(date.year, date.month, date.day + days);
 
 String monthKey(DateTime date) => dayKey(date).substring(0, 7);
+String waterRecordId(String day) => 'water-total:$day';
 bool validId(String id) =>
     RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$').hasMatch(id);
 int currencyDigits(String currency) => currencies[currency] ?? 2;
@@ -160,7 +161,14 @@ class Entry {
           data['legacy_slot'] = label('legacy_slot');
         }
       case 'water':
-        data['ml'] = number('ml', minimum: 1, maximum: 100000);
+        data['ml'] = number(
+          'ml',
+          minimum: id == waterRecordId(day) ? 0 : 1,
+          maximum: 100000,
+        );
+        if (id == waterRecordId(day) && fields['previous_ml'] != null) {
+          data['previous_ml'] = number('previous_ml', maximum: 100000);
+        }
         final time = label('time', required: false);
         if (time.isNotEmpty) {
           final timestamp = DateTime.tryParse(time);
@@ -229,6 +237,9 @@ class Entry {
         data['archived'] = fields['archived'] == true;
       case 'workout':
         data['title'] = label('title');
+        if (fields['kcal'] != null) {
+          data['kcal'] = number('kcal', maximum: 100000);
+        }
       case 'activity':
         data['title'] = label('title');
         for (final key in ['approximate_time', 'with_whom', 'location']) {
@@ -272,10 +283,42 @@ class Entry {
 }
 
 class TrendPoint {
-  const TrendPoint(this.day, this.value, {this.partial = false});
+  const TrendPoint(
+    this.day,
+    this.value, {
+    this.partial = false,
+    this.carried = false,
+  });
   final String day;
   final double? value;
   final bool partial;
+  final bool carried;
+}
+
+({double? value, bool partial}) totalFor(
+  Iterable<Entry> rows,
+  num? Function(Entry) valueOf,
+) {
+  double? total;
+  var partial = false;
+  for (final row in rows) {
+    final value = valueOf(row);
+    if (value == null) {
+      partial = true;
+    } else {
+      total = (total ?? 0) + value;
+    }
+  }
+  return (value: total, partial: partial);
+}
+
+double bmi(double weight, double height) => weight / (height * height / 10000);
+
+double? restingEnergy(double weight, double height, int? age, String? sex) {
+  if (age == null || age < 18 || (sex != 'male' && sex != 'female')) {
+    return null;
+  }
+  return 10 * weight + 6.25 * height - 5 * age + (sex == 'male' ? 5 : -161);
 }
 
 List<TrendPoint> trendPoints(
@@ -284,6 +327,20 @@ List<TrendPoint> trendPoints(
   DateTime end,
   int days,
 ) {
+  if (metric == 'bmi') {
+    final weights = trendPoints(entries, 'weight', end, days);
+    final heights = trendPoints(entries, 'height', end, days);
+    return [
+      for (var i = 0; i < weights.length; i++)
+        TrendPoint(
+          weights[i].day,
+          weights[i].value == null || heights[i].value == null
+              ? null
+              : bmi(weights[i].value!, heights[i].value!),
+          carried: weights[i].carried || heights[i].carried,
+        ),
+    ];
+  }
   final grouped = <String, List<Entry>>{};
   for (final entry in entries) {
     final matches = switch (metric) {
@@ -293,26 +350,47 @@ List<TrendPoint> trendPoints(
     };
     if (matches) (grouped[entry.day] ??= []).add(entry);
   }
+  ({double? value, bool partial}) summarize(List<Entry> rows) =>
+      bodyMetrics.containsKey(metric)
+      ? (value: (rows.first.fields['value'] as num).toDouble(), partial: false)
+      : totalFor(
+          rows,
+          (entry) => switch (metric) {
+            'kcal' => entry.fields['kcal'],
+            'water' => entry.fields['ml'],
+            'sleep' => entry.sleepHours,
+            _ => null,
+          },
+        );
+  final start = dayKey(shiftDay(end, 1 - days));
+  final earlier = grouped.keys.where((key) => key.compareTo(start) < 0).toList()
+    ..sort((a, b) => b.compareTo(a));
+  ({double? value, bool partial}) previous = (value: null, partial: false);
+  for (final key in earlier) {
+    final observation = summarize(grouped[key]!);
+    if (observation.value != null) {
+      previous = observation;
+      break;
+    }
+  }
   return List.generate(days, (index) {
     final key = dayKey(shiftDay(end, index - days + 1));
-    final rows = grouped[key] ?? const <Entry>[];
-    double? value;
-    var partial = false;
-    for (final entry in rows) {
-      final num? current = switch (metric) {
-        'kcal' => entry.fields['kcal'],
-        'water' => entry.fields['ml'],
-        'sleep' => entry.sleepHours,
-        _ => entry.fields['value'],
-      };
-      if (current == null) {
-        partial = true;
-      } else if (bodyMetrics.containsKey(metric)) {
-        value ??= current.toDouble();
-      } else {
-        value = (value ?? 0) + current;
-      }
+    final rows = grouped[key];
+    if (rows == null) {
+      return TrendPoint(
+        key,
+        previous.value,
+        partial: previous.partial,
+        carried: previous.value != null,
+      );
     }
-    return TrendPoint(key, value, partial: partial);
+    final observation = summarize(rows);
+    if (observation.value != null) previous = observation;
+    return TrendPoint(
+      key,
+      observation.value ?? previous.value,
+      partial: observation.partial,
+      carried: observation.value == null && previous.value != null,
+    );
   });
 }

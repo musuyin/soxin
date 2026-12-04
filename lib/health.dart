@@ -71,23 +71,67 @@ class _HealthScreenState extends State<HealthScreen> {
     if (changed && mounted) _saved();
   }
 
-  Future<void> _water(int ml) async {
+  Future<void> _water(num total) async {
+    final date = dayKey(day);
+    final form = GlobalKey<FormState>();
+    var value = total.toString();
+    final change = await showDialog<(num, bool)>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('当日饮水'),
+        scrollable: true,
+        content: Form(
+          key: form,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                initialValue: value,
+                decoration: const InputDecoration(labelText: '当日总量（mL）'),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                onChanged: (text) => value = text,
+                validator: (text) {
+                  final ml = num.tryParse(text?.trim() ?? '');
+                  return ml == null || !ml.isFinite || ml < 0 || ml > 100000
+                      ? '请输入 0–100000 mL'
+                      : null;
+                },
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final amount in [150, 250, 500])
+                    ActionChip(
+                      label: Text('+$amount mL'),
+                      onPressed: () => Navigator.pop(dialog, (amount, true)),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (form.currentState!.validate()) {
+                Navigator.pop(dialog, (num.parse(value.trim()), false));
+              }
+            },
+            child: const Text('保存总量'),
+          ),
+        ],
+      ),
+    );
+    if (change == null || !mounted) return;
     try {
-      final now = DateTime.now();
-      final time = DateTime(
-        day.year,
-        day.month,
-        day.day,
-        now.hour,
-        now.minute,
-        now.second,
-      );
-      await widget.store.saveEntry(
-        Entry(newId(), 'water', dayKey(day), {
-          'ml': ml,
-          'time': time.toIso8601String(),
-        }),
-      );
+      await widget.store.changeWater(date, change.$1, add: change.$2);
       if (mounted) _saved();
     } on Object catch (error) {
       if (mounted) showError(context, error);
@@ -100,7 +144,7 @@ class _HealthScreenState extends State<HealthScreen> {
     List<Entry> entries, {
     Map<String, dynamic> defaults = const {},
   }) async {
-    if (entries.isEmpty && kind != 'water') {
+    if (entries.isEmpty && kind != 'workout') {
       await _edit(kind, defaults: defaults);
       return;
     }
@@ -131,24 +175,12 @@ class _HealthScreenState extends State<HealthScreen> {
                   ],
                 ),
               ),
-              if (kind == 'water')
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final amount in [150, 250, 500])
-                      ActionChip(
-                        label: Text('$amount mL'),
-                        onPressed: () {
-                          Navigator.pop(sheet);
-                          _water(amount);
-                        },
-                      ),
-                  ],
-                ),
               Expanded(
                 child: ListView(
                   padding: const EdgeInsets.fromLTRB(4, 8, 4, 16),
                   children: [
+                    if (entries.isEmpty)
+                      const ListTile(title: Text('当天暂无锻炼记录')),
                     for (final entry in entries)
                       ListTile(
                         title: Text(
@@ -180,6 +212,13 @@ class _HealthScreenState extends State<HealthScreen> {
             ? '热量未填'
             : '${entry.fields['estimated'] == true ? '约 ' : ''}${valueText(entry.fields['kcal'])} kcal',
       'sleep' => '${entry.fields['start']} → ${entry.fields['end']}',
+      'workout' => [
+        if (entry.fields['kcal'] case final num kcal)
+          '${valueText(kcal)} kcal'
+        else
+          '热量未填',
+        if (entry.fields['note'] != '') entry.fields['note'],
+      ].join(' · '),
       _ => entry.fields['note'] as String,
     };
     return [
@@ -190,11 +229,13 @@ class _HealthScreenState extends State<HealthScreen> {
     ].join(' · ');
   }
 
-  String _mealSummary(List<Entry> entries) => switch (entries.length) {
-    0 => '—',
-    1 => entries.single.fields['note'] as String,
-    final count => '$count 条',
-  };
+  String _energy(Iterable<Entry> entries) {
+    final total = totalFor(entries, (row) => row.fields['kcal']);
+    if (total.value == null) return '—';
+    final approximate =
+        total.partial || entries.any((row) => row.fields['estimated'] == true);
+    return '${approximate ? '≈' : ''}${valueText(total.value!)} kcal';
+  }
 
   @override
   Widget build(BuildContext context) => FutureBuilder(
@@ -206,12 +247,10 @@ class _HealthScreenState extends State<HealthScreen> {
       List<Entry> kind(String name) =>
           entries.where((entry) => entry.kind == name).toList();
       final loggedMeals = kind('meal');
-      final water = kind('water');
+      final water = kind('water').firstOrNull;
       final sleep = kind('sleep');
-      final waterTotal = water.fold<num>(
-        0,
-        (sum, row) => sum + (row.fields['ml'] as num),
-      );
+      final workout = kind('workout');
+      final waterTotal = water?.fields['ml'] as num?;
       final sleepTotal = sleep.fold<double>(
         0,
         (sum, row) => sum + row.sleepHours,
@@ -251,11 +290,16 @@ class _HealthScreenState extends State<HealthScreen> {
               for (final slot in meals.entries)
                 _mealTile(slot.key, slot.value, loggedMeals, ready),
             ],
-            drinksAndSleep: [
+            dailyTotals: [
               _DiaryTile(
                 '饮水',
-                water.isEmpty ? '—' : '${valueText(waterTotal)} mL',
-                ready ? () => _openRecords('饮水', 'water', water) : null,
+                waterTotal == null ? '—' : '${valueText(waterTotal)} mL',
+                ready ? () => _water(waterTotal ?? 0) : null,
+              ),
+              _DiaryTile(
+                '锻炼消耗',
+                _energy(workout),
+                ready ? () => _openRecords('当日锻炼', 'workout', workout) : null,
               ),
               _DiaryTile(
                 '睡眠',
@@ -307,7 +351,7 @@ class _HealthScreenState extends State<HealthScreen> {
     final rows = meals.where((entry) => entry.fields['slot'] == key).toList();
     return _DiaryTile(
       label,
-      _mealSummary(rows),
+      _energy(rows),
       ready
           ? () => _openRecords(label, 'meal', rows, defaults: {'slot': key})
           : null,
@@ -316,10 +360,10 @@ class _HealthScreenState extends State<HealthScreen> {
 }
 
 class _DiaryGrid extends StatelessWidget {
-  const _DiaryGrid({required this.meals, required this.drinksAndSleep});
+  const _DiaryGrid({required this.meals, required this.dailyTotals});
 
   final List<_DiaryTile> meals;
-  final List<_DiaryTile> drinksAndSleep;
+  final List<_DiaryTile> dailyTotals;
 
   @override
   Widget build(BuildContext context) {
@@ -365,7 +409,7 @@ class _DiaryGrid extends StatelessWidget {
                     thickness: 1,
                     color: colors.outlineVariant,
                   ),
-                  row(drinksAndSleep),
+                  row(dailyTotals),
                 ],
               );
             },

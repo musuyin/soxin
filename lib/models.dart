@@ -101,7 +101,9 @@ class ApiKeys {
       _storage.delete(key: settings.keySlot);
 }
 
-typedef ModelMessage = ({String role, String text, String? image});
+typedef ModelMessage = ({String role, String text, List<String> images});
+
+enum ModelRequestStage { waiting, accepted }
 
 abstract interface class ModelProvider {
   Future<String> complete(
@@ -109,6 +111,7 @@ abstract interface class ModelProvider {
     String instructions,
     List<ModelMessage> messages, {
     bool json = false,
+    void Function(ModelRequestStage)? onStage,
   });
 }
 
@@ -124,26 +127,28 @@ class ModelApi implements ModelProvider {
     String instructions,
     List<ModelMessage> messages, {
     bool json = false,
+    void Function(ModelRequestStage)? onStage,
   }) async {
     final responses = settings.kind == ApiKind.deepseek;
     final turns = [
       for (final message in messages)
         {
           'role': message.role,
-          'content': message.image == null
+          'content': message.images.isEmpty
               ? message.text
               : [
                   {
                     'type': responses ? 'input_text' : 'text',
-                    'text': message.text.isEmpty ? '请查看这张照片。' : message.text,
+                    'text': message.text.isEmpty ? '请查看附件中的照片。' : message.text,
                   },
-                  if (responses)
-                    {'type': 'input_image', 'image_url': message.image}
-                  else
-                    {
-                      'type': 'image_url',
-                      'image_url': {'url': message.image},
-                    },
+                  for (final image in message.images)
+                    if (responses)
+                      {'type': 'input_image', 'image_url': image}
+                    else
+                      {
+                        'type': 'image_url',
+                        'image_url': {'url': image},
+                      },
                 ],
         },
     ];
@@ -168,7 +173,7 @@ class ModelApi implements ModelProvider {
     }
     final connection = client ?? http.Client();
     try {
-      final request = http.Request('POST', settings.endpoint)
+      final request = _ModelRequest(settings.endpoint, onStage)
         ..followRedirects = false
         ..headers.addAll({
           'Authorization': 'Bearer $key',
@@ -186,6 +191,7 @@ class ModelApi implements ModelProvider {
           _ => '模型服务暂不可用（HTTP ${response.statusCode}）',
         });
       }
+      onStage?.call(ModelRequestStage.accepted);
       final data = jsonDecode(
         await response.stream.bytesToString().timeout(
           const Duration(seconds: 60),
@@ -222,5 +228,26 @@ class ModelApi implements ModelProvider {
     } finally {
       if (client == null) connection.close();
     }
+  }
+}
+
+class _ModelRequest extends http.Request {
+  _ModelRequest(Uri endpoint, this.onStage) : super('POST', endpoint);
+
+  final void Function(ModelRequestStage)? onStage;
+
+  @override
+  http.ByteStream finalize() {
+    final body = super.finalize();
+    return http.ByteStream(
+      body.transform(
+        StreamTransformer.fromHandlers(
+          handleDone: (sink) {
+            onStage?.call(ModelRequestStage.waiting);
+            sink.close();
+          },
+        ),
+      ),
+    );
   }
 }

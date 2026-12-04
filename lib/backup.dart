@@ -6,12 +6,11 @@ import 'package:drift/drift.dart';
 import 'chat_project.dart';
 import 'records.dart';
 import 'store.dart';
+import 'turn_photo.dart';
 
 const _header = ['soxin_csv_v1', 'id', 'date', 'data_json'];
 const _collections = ['record', 'conversation', 'turn', 'photo'];
 const maxBackupBytes = 100 * 1024 * 1024;
-const maxPhotoBytes = 5 * 1024 * 1024;
-const photoTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 
 class BackupRow {
   const BackupRow(this.type, this.id, this.date, this.data);
@@ -19,6 +18,8 @@ class BackupRow {
   final String id;
   final String date;
   final Map<String, dynamic> data;
+
+  int get photoPosition => data['position'] as int? ?? 0;
 
   Entry get record => Entry(
     id,
@@ -66,14 +67,12 @@ class BackupRow {
         }
       case 'photo':
         final encoded = data['bytes'] as String;
-        if (!photoTypes.contains(data['mime']) ||
+        if (photoPosition < 0 ||
+            photoPosition >= maxTurnPhotos ||
             encoded.length > ((maxPhotoBytes + 2) ~/ 3) * 4) {
           throw const FormatException('照片格式或大小无效');
         }
-        final photo = base64Decode(encoded);
-        if (photo.isEmpty || photo.length > maxPhotoBytes) {
-          throw const FormatException('照片格式或大小无效');
-        }
+        TurnPhoto(data['mime'], base64Decode(encoded)).validate();
     }
   }
 }
@@ -90,7 +89,7 @@ List<BackupRow> parseBackup(String source) {
     throw const FormatException('请选择 SoXin v1 CSV 文件');
   }
   final rows = <BackupRow>[];
-  final keys = <String>{};
+  final keys = <(String, String, int)>{};
   for (var index = 1; index < cells.length; index++) {
     final row = cells[index];
     try {
@@ -102,7 +101,10 @@ List<BackupRow> parseBackup(String source) {
         jsonDecode(row[3] as String) as Map<String, dynamic>,
       );
       item.validate();
-      if (!keys.add('${item.type}:${item.id}')) throw const FormatException();
+      final position = item.type == 'photo' ? item.photoPosition : 0;
+      if (!keys.add((item.type, item.id, position))) {
+        throw const FormatException();
+      }
       rows.add(item);
     } on Object {
       throw FormatException('CSV 第 ${index + 1} 行无效或 ID 重复');
@@ -160,7 +162,7 @@ extension CsvBackup on Store {
       ]);
     }
     for (final row in await customSelect(
-      'SELECT * FROM photos ORDER BY turn_id',
+      'SELECT * FROM photos ORDER BY turn_id, position',
     ).get()) {
       rows.add([
         'photo',
@@ -169,6 +171,8 @@ extension CsvBackup on Store {
         jsonEncode({
           'mime': row.read<String>('mime'),
           'bytes': base64Encode(row.read('bytes')),
+          if (row.read<int>('position') > 0)
+            'position': row.read<int>('position'),
         }),
       ]);
     }
@@ -186,10 +190,13 @@ extension CsvBackup on Store {
           'turn' => 'turns',
           _ => 'photos',
         };
-        final key = type == 'photo' ? 'turn_id' : 'id';
+        final photo = type == 'photo';
         if (await customSelect(
-              'SELECT 1 FROM $table WHERE $key = ?',
-              variables: [Variable(row.id)],
+              'SELECT 1 FROM $table WHERE ${photo ? 'turn_id = ? AND position = ?' : 'id = ?'}',
+              variables: [
+                Variable(row.id),
+                if (photo) Variable(row.photoPosition),
+              ],
             ).getSingleOrNull() !=
             null) {
           continue;
@@ -247,8 +254,9 @@ extension CsvBackup on Store {
               ],
             );
           case 'photo':
-            await customStatement('INSERT INTO photos VALUES (?, ?, ?)', [
+            await customStatement('INSERT INTO photos VALUES (?, ?, ?, ?)', [
               row.id,
+              row.photoPosition,
               row.data['mime'],
               base64Decode(row.data['bytes']),
             ]);

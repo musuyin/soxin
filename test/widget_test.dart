@@ -1,8 +1,14 @@
+import 'dart:async';
+
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:soxin/backup.dart';
 import 'package:soxin/chat_project.dart';
 import 'package:soxin/main.dart';
+import 'package:soxin/models.dart';
 import 'package:soxin/records.dart';
 import 'package:soxin/store.dart';
 
@@ -14,7 +20,129 @@ Future<void> _settle(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+class _WaitingModel implements ModelProvider {
+  final reply = Completer<String>();
+
+  @override
+  Future<String> complete(
+    String model,
+    String instructions,
+    List<ModelMessage> messages, {
+    bool json = false,
+    void Function(ModelRequestStage)? onStage,
+  }) async {
+    if (instructions.startsWith('Plan')) return '{"queries":[]}';
+    if (instructions.startsWith('Extract')) return '{"proposals":[]}';
+    onStage?.call(ModelRequestStage.waiting);
+    final text = await reply.future;
+    onStage?.call(ModelRequestStage.accepted);
+    return text;
+  }
+}
+
 void main() {
+  testWidgets('in-flight turn completes across pause and resume', (
+    tester,
+  ) async {
+    final store = Store(NativeDatabase.memory());
+    addTearDown(store.close);
+    final model = _WaitingModel();
+    final calls = <String>[];
+    const channel = MethodChannel('app.soxin.soxin/chat_background');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(SoXin(store, connect: (_) async => model));
+    await _settle(tester);
+    await tester.enterText(find.byType(TextField), '合成测试消息');
+    await tester.runAsync(() async {
+      await tester.tap(find.byTooltip('发送'));
+      await Future<void>.delayed(const Duration(milliseconds: 70));
+    });
+    await tester.pump();
+    expect(find.text('等待回复'), findsOneWidget);
+    expect(calls, ['start']);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.runAsync(() async {
+      model.reply.complete('## 合成回复');
+      await Future<void>.delayed(const Duration(milliseconds: 70));
+    });
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await _settle(tester);
+    expect(find.text('发送成功'), findsOneWidget);
+    expect(
+      tester.widget<MarkdownBody>(find.byType(MarkdownBody)).data,
+      '## 合成回复',
+    );
+    expect(calls, ['start', 'stop']);
+  });
+  testWidgets(
+    'Health refreshes old sessions and opens today at its latest Markdown',
+    (tester) async {
+      final store = Store(NativeDatabase.memory());
+      addTearDown(store.close);
+      await tester.runAsync(() async {
+        final previous = shiftDay(DateTime.now(), -1).toUtc().toIso8601String();
+        await store.importCsv([
+          BackupRow('conversation', 'health-old', previous, {
+            'title': '昨日健康',
+            'project': 'health',
+          }),
+          BackupRow('turn', 'health-previous', previous, {
+            'conversation': 'health-old',
+            'input': '昨日记录',
+            'reply': '昨日回复',
+          }),
+        ]);
+      });
+      await tester.pumpWidget(SoXin(store));
+      await _settle(tester);
+      await tester.tap(find.text('Health'));
+      await _settle(tester);
+      expect(find.text('新对话'), findsOneWidget);
+      expect(find.text('昨日记录'), findsNothing);
+      await tester.tap(find.text('历史'));
+      await _settle(tester);
+      await tester.tap(find.widgetWithText(ListTile, '昨日健康'));
+      await _settle(tester);
+      expect(find.text('昨日记录'), findsOneWidget);
+      final today = await tester.runAsync(() async {
+        final id = await store.createConversation(
+          '今日健康对话',
+          project: ChatProject.health,
+        );
+        for (var i = 0; i < 28; i++) {
+          await store.addTurn('health-$i', id, '记录 $i', '{}');
+          await store.finishTurn('health-$i', '## 回复 $i', []);
+        }
+        return id;
+      });
+      expect(today, isNotNull);
+      await tester.tap(find.text('历史'));
+      await _settle(tester);
+      await tester.tap(find.widgetWithText(ListTile, '昨日健康'));
+      await _settle(tester);
+      await tester.tap(find.text('历史'));
+      await _settle(tester);
+      await tester.tap(find.text('今日健康对话'));
+      await _settle(tester);
+      expect(find.text('记录 27'), findsOneWidget);
+      expect(find.text('记录 0'), findsNothing);
+      expect(find.text('发送成功'), findsWidgets);
+      final rendered = tester.widgetList<MarkdownBody>(
+        find.byType(MarkdownBody),
+      );
+      expect(rendered.map((body) => body.data), contains('## 回复 27'));
+    },
+  );
   testWidgets('saves and clears the chat personality in Settings', (
     tester,
   ) async {
@@ -32,7 +160,9 @@ void main() {
     await tester.tap(find.byTooltip('设置'));
     await _settle(tester);
     const description = '请称呼我为小林。\n用简短的句子回答。';
+    await tester.ensureVisible(field);
     await tester.enterText(field, description);
+    await tester.ensureVisible(save);
     await tester.tap(save);
     await _settle(tester);
     expect(find.text('人格已保存'), findsOneWidget);
@@ -41,8 +171,10 @@ void main() {
 
     await tester.tap(find.byTooltip('设置'));
     await _settle(tester);
+    await tester.ensureVisible(field);
     expect(tester.widget<TextField>(field).controller!.text, description);
     await tester.enterText(field, '');
+    await tester.ensureVisible(save);
     await tester.tap(save);
     await _settle(tester);
     final prefs = await tester.runAsync(store.preferences);
@@ -82,14 +214,31 @@ void main() {
             'kcal': 180,
           }),
         );
+        await store.saveEntry(
+          Entry('workout', 'workout', dayKey(DateTime.now()), {
+            'title': '室内骑行',
+            'kcal': 340,
+          }),
+        );
         for (final (id, date, note) in [
           ('profile-1', earlier, '海边'),
           ('profile-2', dayKey(DateTime.now()), '公园'),
         ]) {
           await store.saveEntry(
-            Entry(id, 'profile', date, {'field': '散步地点', 'note': note}),
+            Entry(id, 'profile', date, {
+              'field': '散步地点',
+              'tag': '日常',
+              'note': note,
+            }),
           );
         }
+        await store.saveEntry(
+          Entry('profile-3', 'profile', dayKey(DateTime.now()), {
+            'field': '语言',
+            'tag': '基础',
+            'note': '中文',
+          }),
+        );
         final now = DateTime.now();
         final previousMonth = dayKey(DateTime(now.year, now.month - 1));
         for (final (id, day, direction, category, minor) in [
@@ -123,6 +272,7 @@ void main() {
       await _settle(tester);
       expect(find.text('今日健康'), findsOneWidget);
       expect(find.text('饮水 250 mL'), findsOneWidget);
+      expect(find.text('锻炼 340 kcal'), findsOneWidget);
       expect(find.text('Health history'), findsOneWidget);
       expect(find.text('General history'), findsNothing);
 
@@ -167,14 +317,15 @@ void main() {
       await _settle(tester);
       expect(find.text('今天的日记'), findsNothing);
       expect(find.text('身体测量'), findsNothing);
-      expect(find.text('燕麦'), findsOneWidget);
+      expect(find.text('燕麦'), findsNothing);
+      expect(find.text('180 kcal'), findsOneWidget);
       expect(find.text('250 mL'), findsOneWidget);
       expect(find.byIcon(Icons.add), findsNothing);
       Size tileSize(String label) => tester.getSize(
         find.ancestor(of: find.text(label), matching: find.byType(InkWell)),
       );
       final mealHeight = tileSize('早餐').height;
-      for (final label in ['饮水', '睡眠']) {
+      for (final label in ['饮水', '睡眠', '锻炼消耗']) {
         final tile = tileSize(label);
         expect(tile.height, mealHeight);
         expect(tile.width, greaterThan(tile.height));
@@ -189,16 +340,31 @@ void main() {
       await _settle(tester);
       expect(find.text(earlier), findsNothing);
       expect(find.text(dayKey(shiftDay(DateTime.now(), -6))), findsWidgets);
+      await tester.tap(find.text('早餐'));
+      await _settle(tester);
+      expect(find.text('燕麦'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(find.text('340 kcal'), findsOneWidget);
+      await tester.tap(find.text('锻炼消耗'));
+      await _settle(tester);
+      expect(find.text('室内骑行'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
       await tester.tap(find.text('饮水'));
       await _settle(tester);
       await tester.runAsync(() async {
-        await tester.tap(find.widgetWithText(ActionChip, '250 mL'));
+        await tester.tap(find.widgetWithText(ActionChip, '+250 mL'));
         await Future<void>.delayed(const Duration(milliseconds: 50));
-        expect(await store.entries(kind: 'water'), hasLength(3));
+        expect(await store.entries(kind: 'water'), hasLength(2));
       });
       await _settle(tester);
       expect(find.text('500 mL'), findsOneWidget);
       await tester.tap(find.text('个人'));
+      await _settle(tester);
+      expect(find.text('基础'), findsOneWidget);
+      expect(find.text('散步地点 · 公园'), findsNothing);
+      await tester.tap(find.text('日常'));
       await _settle(tester);
       expect(find.text('散步地点 · 公园'), findsOneWidget);
       expect(find.text('散步地点 · 海边'), findsOneWidget);
@@ -216,9 +382,16 @@ void main() {
       await tester.tap(find.text('餐饮'));
       await _settle(tester);
       expect(find.text('12.50'), findsWidgets);
+      expect(find.text('1 笔 · CNY 12.50'), findsOneWidget);
       expect(find.byIcon(Icons.edit_outlined), findsNothing);
       await tester.binding.handlePopRoute();
       await _settle(tester);
+
+      await tester.tap(find.byTooltip('下个月'));
+      await tester.pump();
+      expect(find.text('本月结余'), findsNothing);
+      await _settle(tester);
+      expect(find.text('本月暂无记录'), findsOneWidget);
 
       await tester.tap(destination('对话'));
       await _settle(tester);

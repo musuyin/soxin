@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import 'chat_project.dart';
 import 'records.dart';
+import 'turn_photo.dart';
 
 String newId() => const Uuid().v4();
 String utcNow() => DateTime.now().toUtc().toIso8601String();
@@ -13,7 +14,7 @@ class Store extends GeneratedDatabase {
   Store(super.executor);
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
   @override
   Iterable<TableInfo> get allTables => const [];
 
@@ -51,16 +52,30 @@ class Store extends GeneratedDatabase {
       await customStatement(
         'CREATE INDEX turns_conversation ON turns(conversation, created)',
       );
-      await customStatement('''
-        CREATE TABLE photos (turn_id TEXT PRIMARY KEY NOT NULL REFERENCES turns(id),
-          mime TEXT NOT NULL, bytes BLOB NOT NULL)
-      ''');
+      await _createPhotos();
     },
     onUpgrade: (migrator, from, to) async {
-      if (from < 2) await transaction(_addConversationProjects);
+      await transaction(() async {
+        if (from < 2) await _addConversationProjects();
+        if (from < 3) {
+          await customStatement('ALTER TABLE photos RENAME TO single_photos');
+          await _createPhotos();
+          await customStatement(
+            'INSERT INTO photos SELECT turn_id, 0, mime, bytes FROM single_photos',
+          );
+          await customStatement('DROP TABLE single_photos');
+        }
+      });
     },
     beforeOpen: (_) async => customStatement('PRAGMA foreign_keys = ON'),
   );
+
+  Future<void> _createPhotos() => customStatement('''
+    CREATE TABLE photos (
+      turn_id TEXT NOT NULL REFERENCES turns(id), position INTEGER NOT NULL,
+      mime TEXT NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (turn_id, position)
+    )
+  ''');
 
   Future<void> _addConversationProjects() async {
     await customStatement('''
@@ -104,6 +119,7 @@ class Store extends GeneratedDatabase {
     String? category,
     String? metric,
     bool currentProfile = false,
+    bool knownCalories = false,
   }) async {
     final clauses = <String>[
       if (kind != null) 'kind = ?',
@@ -114,9 +130,13 @@ class Store extends GeneratedDatabase {
       if (category != null) "json_extract(fields, '\$.category') = ?",
       if (metric != null) "json_extract(fields, '\$.metric') = ?",
       if (currentProfile) "json_extract(fields, '\$.archived') = 0",
+      if (knownCalories) "json_extract(fields, '\$.kcal') IS NOT NULL",
     ];
+    final includeWater = kind == null || kind == 'water';
     return (await customSelect(
-      'SELECT * FROM records ${clauses.isEmpty ? '' : 'WHERE ${clauses.join(' AND ')}'} '
+      '${includeWater ? _dailyWaterView : ''} '
+      'SELECT * FROM ${includeWater ? 'daily_records' : 'records'} '
+      '${clauses.isEmpty ? '' : 'WHERE ${clauses.join(' AND ')}'} '
       'ORDER BY day DESC, updated DESC, id ${limit == null ? '' : 'LIMIT ?'}',
       variables: [
         if (kind != null) Variable(kind),
@@ -129,6 +149,36 @@ class Store extends GeneratedDatabase {
       ],
     ).get()).map(_entry).toList();
   }
+
+  static const _dailyWaterView = '''
+    WITH daily_records AS (
+      SELECT * FROM records WHERE kind != 'water'
+      UNION ALL
+      SELECT 'water-total:' || day, 'water', day,
+        json_object('ml', coalesce(
+          max(CASE WHEN id = 'water-total:' || day THEN json_extract(fields, '\$.ml') END),
+          sum(json_extract(fields, '\$.ml'))
+        ), 'note', ''),
+        coalesce(max(CASE WHEN id = 'water-total:' || day THEN revision END), 0),
+        min(created), max(updated)
+      FROM records WHERE kind = 'water' GROUP BY day
+    )
+  ''';
+
+  Future<void> changeWater(String day, num ml, {bool add = false}) =>
+      transaction(() async {
+        final current = (await entries(
+          kind: 'water',
+          from: day,
+          to: day,
+        )).firstOrNull;
+        final total = add ? (current?.fields['ml'] as num? ?? 0) + ml : ml;
+        await _saveEntry(
+          Entry(waterRecordId(day), 'water', day, {
+            'ml': total,
+          }, revision: current?.revision ?? 0).validated(),
+        );
+      });
 
   Future<String?> firstHealthTrendDay() async => (await customSelect(
     "SELECT MIN(day) AS day FROM records WHERE kind IN ('meal', 'water', 'sleep', 'body')",
@@ -151,6 +201,20 @@ class Store extends GeneratedDatabase {
       transaction(() => _saveEntry(draft.validated()));
 
   Future<void> _saveEntry(Entry value, {bool fromProposal = false}) async {
+    if (value.kind == 'water' && value.fields['previous_ml'] != null) {
+      final current = (await entries(
+        kind: 'water',
+        from: value.day,
+        to: value.day,
+      )).firstOrNull;
+      if ((current?.fields['ml'] ?? 0) != value.fields['previous_ml']) {
+        throw StateError('当天饮水量已变更，请重新请求修改');
+      }
+      value = Entry(value.id, value.kind, value.day, {
+        'ml': value.fields['ml'],
+        'note': '',
+      }, revision: value.revision);
+    }
     final existing = await entry(value.id);
     if ((existing?.revision ?? 0) != value.revision ||
         (existing != null && existing.kind != value.kind)) {
@@ -228,12 +292,12 @@ class Store extends GeneratedDatabase {
   Future<List<Map<String, dynamic>>> turns(
     String conversation, {
     int? limit,
-    bool photos = true,
+    bool photoCount = false,
   }) async {
     final rows = await customSelect(
       '''
-      SELECT turns.* ${photos ? ', photos.mime AS mime, photos.bytes AS photo' : ''}
-      FROM turns ${photos ? 'LEFT JOIN photos ON photos.turn_id = turns.id' : ''} WHERE conversation = ?
+      SELECT turns.* ${photoCount ? ', (SELECT count(*) FROM photos WHERE turn_id = turns.id) AS photo_count' : ''}
+      FROM turns WHERE conversation = ?
       ORDER BY created DESC, id DESC ${limit == null ? '' : 'LIMIT ?'}
     ''',
       variables: [Variable(conversation), if (limit != null) Variable(limit)],
@@ -241,32 +305,66 @@ class Store extends GeneratedDatabase {
     return rows.reversed.map((row) => row.data).toList();
   }
 
-  Future<Map<String, dynamic>> turn(String id) async => (await customSelect(
-    '''
-    SELECT turns.*, conversations.project, photos.mime AS mime, photos.bytes AS photo
-    FROM turns JOIN conversations ON conversations.id = turns.conversation
-    LEFT JOIN photos ON photos.turn_id = turns.id WHERE turns.id = ?
-  ''',
-    variables: [Variable(id)],
-  ).getSingle()).data;
+  Future<List<({String input, String reply})>> historyBefore(
+    String conversation,
+    String created,
+    String id,
+  ) async {
+    final rows = await customSelect(
+      '''
+      SELECT input, reply FROM turns
+      WHERE conversation = ? AND (created, id) < (?, ?) AND reply IS NOT NULL
+      ORDER BY created DESC, id DESC LIMIT 10
+      ''',
+      variables: [Variable(conversation), Variable(created), Variable(id)],
+    ).get();
+    return [
+      for (final row in rows.reversed)
+        (input: row.read<String>('input'), reply: row.read<String>('reply')),
+    ];
+  }
+
+  Future<Map<String, dynamic>> turn(String id, {bool photos = true}) async {
+    final row = await customSelect(
+      '''
+      SELECT turns.*, conversations.project
+      FROM turns JOIN conversations ON conversations.id = turns.conversation
+      WHERE turns.id = ?
+    ''',
+      variables: [Variable(id)],
+    ).getSingle();
+    return {...row.data, if (photos) 'photos': await turnPhotos(id)};
+  }
+
+  Future<List<TurnPhoto>> turnPhotos(String id) async => [
+    for (final row in await customSelect(
+      'SELECT mime, bytes FROM photos WHERE turn_id = ? ORDER BY position',
+      variables: [Variable(id)],
+    ).get())
+      TurnPhoto(row.read('mime'), row.read('bytes')),
+  ];
 
   Future<void> addTurn(
     String id,
     String conversation,
     String input,
     String settings, {
-    Uint8List? photo,
-    String? mime,
+    List<TurnPhoto> photos = const [],
   }) => transaction(() async {
+    if (photos.length > maxTurnPhotos) {
+      throw const FormatException('最多发送 8 张照片');
+    }
     await customStatement(
       'INSERT INTO turns (id, conversation, input, created, settings) VALUES (?, ?, ?, ?, ?)',
       [id, conversation, input, utcNow(), settings],
     );
-    if (photo != null) {
-      await customStatement('INSERT INTO photos VALUES (?, ?, ?)', [
+    for (final (position, photo) in photos.indexed) {
+      photo.validate();
+      await customStatement('INSERT INTO photos VALUES (?, ?, ?, ?)', [
         id,
-        mime,
-        photo,
+        position,
+        photo.mime,
+        photo.bytes,
       ]);
     }
   });
@@ -305,7 +403,7 @@ class Store extends GeneratedDatabase {
 
   Future<void> decide(String id, {required bool accept}) =>
       transaction(() async {
-        final row = await turn(id);
+        final row = await turn(id, photos: false);
         if (row['decision'] != null || row['reply'] == null) return;
         if (accept) {
           for (final value in pendingProposals(row)) {

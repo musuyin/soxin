@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import 'backup.dart';
+import 'chat_project.dart';
 import 'edit_entry.dart';
 import 'finance_records.dart' show financeTotal;
 import 'models.dart';
@@ -184,18 +185,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
     child: Text(name, style: Theme.of(context).textTheme.titleLarge),
   );
 
-  Widget _options(String label, String key, Map<String, String> values) =>
-      DropdownButtonFormField<String>(
-        initialValue: prefs[key] ?? values.keys.first,
-        decoration: InputDecoration(labelText: label),
-        items: [
-          for (final opt in values.entries)
-            DropdownMenuItem(value: opt.key, child: Text(opt.value)),
-        ],
-        onChanged: busy
-            ? null
-            : (value) => perform(() => _savePreference(key, value!)),
-      );
+  Widget _options(
+    String label,
+    String key,
+    Map<String, String> values, {
+    String? fallback,
+  }) => DropdownButtonFormField<String>(
+    initialValue: values.containsKey(prefs[key])
+        ? prefs[key]
+        : (fallback ?? values.keys.first),
+    decoration: InputDecoration(labelText: label),
+    items: [
+      for (final opt in values.entries)
+        DropdownMenuItem(value: opt.key, child: Text(opt.value)),
+    ],
+    onChanged: busy
+        ? null
+        : (value) => perform(() => _savePreference(key, value!)),
+  );
 
   Widget _permission(String label, String key, {bool enabled = false}) =>
       SwitchListTile(
@@ -225,6 +232,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     context,
                     MaterialPageRoute(builder: (_) => const UpdateScreen()),
                   ),
+          ),
+        _heading('会话刷新'),
+        for (final project in ChatProject.values)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: _options(project.label, SessionRefresh.key(project), {
+              for (final choice in SessionRefresh.values)
+                choice.name: choice.label,
+            }, fallback: SessionRefresh.setting(project, prefs).name),
           ),
         _heading('对话人格'),
         TextField(
@@ -266,6 +282,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
           'male': '男',
           'other': '其他',
         }),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('出生日期'),
+          subtitle: Text(
+            prefs['birth_date']?.isNotEmpty == true
+                ? prefs['birth_date']!
+                : '用于每日静息代谢估算',
+          ),
+          onTap: busy
+              ? null
+              : () => perform(() async {
+                  final selected = await showDatePicker(
+                    context: context,
+                    initialDate:
+                        DateTime.tryParse(prefs['birth_date'] ?? '') ??
+                        DateTime(2000, 1, 1),
+                    firstDate: DateTime(1900),
+                    lastDate: DateTime.now(),
+                  );
+                  return selected == null
+                      ? null
+                      : _savePreference('birth_date', dayKey(selected));
+                }),
+          trailing: prefs['birth_date']?.isNotEmpty == true
+              ? IconButton(
+                  tooltip: '清除出生日期',
+                  onPressed: busy
+                      ? null
+                      : () => perform(() => _savePreference('birth_date', '')),
+                  icon: const Icon(Icons.clear),
+                )
+              : null,
+        ),
         const SizedBox(height: 12),
         _options('经期入口', 'period_visibility', const {
           'default': '按性别设置',
@@ -355,7 +404,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       await ModelApi(value, key).complete(
                         value.chatModel,
                         'Respond in one word.',
-                        [(role: 'user', text: 'Say OK.', image: null)],
+                        [(role: 'user', text: 'Say OK.', images: const [])],
                       );
                       return '对话模型连接成功';
                     }),

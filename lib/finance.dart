@@ -31,42 +31,49 @@ class _FinanceScreenState extends State<FinanceScreen> {
     to: dayKey(DateTime(month.year, month.month + 1, 0)),
   );
 
-  void _reload() => setState(() => records = _load());
+  void _reload() => setState(() {
+    records = _load();
+  });
 
   void _move(int delta) {
     month = DateTime(month.year, month.month + delta);
     _reload();
   }
 
-  Future<void> _details(
-    String category,
-    List<Entry> entries,
-  ) => showModalBottomSheet<void>(
+  Future<void> _details(FinanceCategory category) => showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
     builder: (context) => SafeArea(
-      child: ListView(
-        children: [
-          ListTile(
-            title: Text(
-              category,
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-          ),
-          for (final row in entries)
-            ListTile(
-              title: Text(amountText(row.fields['minor'], currency)),
-              subtitle: Text(
-                [
-                  row.day,
-                  row.fields['note'],
-                  if (row.fields['legacy_details'] case final List details)
-                    for (final item in details)
-                      '旧版明细 ${item['label']} · ${item['amountMinor'] == null ? '金额未填' : amountText(item['amountMinor'], currency)}',
-                ].where((value) => value != '').join(' · '),
+      child: ListView.builder(
+        itemCount: category.entries.length + 1,
+        itemBuilder: (context, index) {
+          if (index == 0) {
+            return ListTile(
+              title: Text(
+                category.name,
+                style: Theme.of(context).textTheme.titleLarge,
               ),
+              subtitle: Text(
+                '${category.entries.length} 笔 · $currency ${amountText(category.minor, currency)}',
+              ),
+            );
+          }
+          final row = category.entries[index - 1];
+          return ListTile(
+            title: Text(amountText(row.fields['minor'], currency)),
+            subtitle: Text(
+              [
+                row.day,
+                if (row.fields['note'] case final String note
+                    when note.isNotEmpty)
+                  note,
+                if (row.fields['legacy_details'] case final List details)
+                  for (final item in details)
+                    '旧版明细 ${item['label']} · ${item['amountMinor'] == null ? '金额未填' : amountText(item['amountMinor'], currency)}',
+              ].join('\n'),
             ),
-        ],
+          );
+        },
       ),
     ),
   );
@@ -75,11 +82,9 @@ class _FinanceScreenState extends State<FinanceScreen> {
   Widget build(BuildContext context) => FutureBuilder(
     future: records,
     builder: (context, snapshot) {
-      final all = snapshot.data ?? <Entry>[];
-      final rows = all
-          .where((row) => row.fields['currency'] == currency)
-          .toList();
-      final totals = financeTotal(rows);
+      final ready =
+          snapshot.connectionState == ConnectionState.done && snapshot.hasData;
+      final all = ready ? snapshot.data! : <Entry>[];
       final codes = <String>{
         'CNY',
         ...currencies.keys,
@@ -125,67 +130,91 @@ class _FinanceScreenState extends State<FinanceScreen> {
             ],
           ),
           const SizedBox(height: 12),
-          Card(
-            color: Theme.of(context).colorScheme.primaryContainer,
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('本月结余'),
-                  Text(
-                    '$currency ${amountText(totals.net, currency)}',
-                    style: Theme.of(context).textTheme.headlineMedium,
-                  ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 24,
-                    runSpacing: 8,
-                    children: [
-                      Text('收入  ${amountText(totals.income, currency)}'),
-                      Text('支出  ${amountText(totals.expense, currency)}'),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if (snapshot.hasError)
+          if (snapshot.connectionState == ConnectionState.done &&
+              snapshot.hasError)
             ListTile(
               title: const Text('无法读取账目'),
               trailing: TextButton(onPressed: _reload, child: const Text('重试')),
             ),
           if (snapshot.connectionState == ConnectionState.waiting)
             const LinearProgressIndicator(),
-          for (final (direction, label) in [
-            ('expense', '支出分类'),
-            ('income', '收入分类'),
-          ]) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 20, 4, 6),
-              child: Text(label, style: Theme.of(context).textTheme.titleLarge),
+          if (ready)
+            ..._statement(
+              context,
+              all.where((row) => row.fields['currency'] == currency).toList(),
             ),
-            if (financeCategories(rows, direction).isEmpty)
-              const ListTile(title: Text('本月暂无记录')),
-            for (final category in financeCategories(rows, direction).entries)
-              Card(
-                child: ListTile(
-                  title: Text(category.key),
-                  subtitle: Text('${category.value.length} 笔'),
-                  trailing: Text(
-                    amountText(
-                      direction == 'income'
-                          ? financeTotal(category.value).income
-                          : financeTotal(category.value).expense,
-                      currency,
-                    ),
-                  ),
-                  onTap: () => _details(category.key, category.value),
-                ),
-              ),
-          ],
         ],
       );
     },
   );
+
+  List<Widget> _statement(BuildContext context, List<Entry> rows) {
+    if (rows.isEmpty) {
+      return [
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.receipt_long_outlined),
+            title: const Text('本月暂无记录'),
+            subtitle: Text('$currency · ${month.year} 年 ${month.month} 月'),
+          ),
+        ),
+      ];
+    }
+    final totals = financeTotal(rows);
+    return [
+      Card(
+        color: Theme.of(context).colorScheme.primaryContainer,
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('本月结余'),
+              Text(
+                '$currency ${amountText(totals.net, currency)}',
+                style: Theme.of(context).textTheme.headlineMedium,
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 24,
+                runSpacing: 8,
+                children: [
+                  Text('收入  ${amountText(totals.income, currency)}'),
+                  Text('支出  ${amountText(totals.expense, currency)}'),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+      for (final (direction, label) in [
+        ('expense', '支出分类'),
+        ('income', '收入分类'),
+      ])
+        ..._categoryTiles(context, label, financeCategories(rows, direction)),
+    ];
+  }
+
+  List<Widget> _categoryTiles(
+    BuildContext context,
+    String label,
+    List<FinanceCategory> categories,
+  ) {
+    if (categories.isEmpty) return [];
+    return [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(4, 20, 4, 6),
+        child: Text(label, style: Theme.of(context).textTheme.titleLarge),
+      ),
+      for (final category in categories)
+        Card(
+          child: ListTile(
+            title: Text(category.name),
+            subtitle: Text('${category.entries.length} 笔'),
+            trailing: Text(amountText(category.minor, currency)),
+            onTap: () => _details(category),
+          ),
+        ),
+    ];
+  }
 }

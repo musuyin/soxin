@@ -61,7 +61,9 @@ class _ProjectOverviewState extends State<ProjectOverview> {
             ConnectionState.waiting when !snapshot.hasData =>
               const LinearProgressIndicator(),
             _ when snapshot.hasError => TextButton(
-              onPressed: () => setState(() => rows = _load()),
+              onPressed: () => setState(() {
+                rows = _load();
+              }),
               child: const Text('无法读取项目概览，点击重试'),
             ),
             _ =>
@@ -85,6 +87,10 @@ class _HealthToday extends StatelessWidget {
     final energy = trendPoints(rows, 'kcal', today, 1).single;
     final water = trendPoints(rows, 'water', today, 1).single.value;
     final sleep = trendPoints(rows, 'sleep', today, 1).single.value;
+    final exercise = totalFor(
+      rows.where((row) => row.kind == 'workout'),
+      (row) => row.fields['kcal'],
+    );
     final theme = Theme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -106,6 +112,9 @@ class _HealthToday extends StatelessWidget {
             ),
             Text('饮水 ${water == null ? '—' : '${valueText(water)} mL'}'),
             Text('睡眠 ${sleep == null ? '—' : '${valueText(sleep)} 小时'}'),
+            Text(
+              '锻炼 ${exercise.value == null ? '—' : '${valueText(exercise.value!)} kcal${exercise.partial ? '（部分）' : ''}'}',
+            ),
           ],
         ),
       ],
