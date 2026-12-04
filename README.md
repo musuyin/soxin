@@ -27,6 +27,8 @@ The iOS project includes the camera and photo library permissions and Keychain c
 
 ## Model settings
 
+In **设置 → 对话人格**, describe the assistant's preferred tone, form of address, or response style and choose **保存人格**. Saved preferences apply to the next reply in any chat project. Clear the field and save to restore the default style.
+
 DeepSeek starts with `deepseek-flash` in both roles. Set the chat and memory model IDs independently. The compatible provider accepts an HTTPS base URL such as `https://example.com/v1` or a complete Chat Completions URL. Use **测试连接** for a text check. Keys are stored in Android Keystore-backed storage or iOS Keychain. Finance and period records require separate read permissions in Settings. Model proposals appear in the conversation for confirmation before writing.
 
 ## CSV backup and migration

@@ -15,6 +15,40 @@ Future<void> _settle(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('saves and clears the chat personality in Settings', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final store = Store(NativeDatabase.memory());
+    addTearDown(store.close);
+    await tester.pumpWidget(SoXin(store));
+    await _settle(tester);
+
+    final field = find.widgetWithText(TextField, '人格描述');
+    final save = find.widgetWithText(FilledButton, '保存人格');
+    await tester.tap(find.byTooltip('设置'));
+    await _settle(tester);
+    const description = '请称呼我为小林。\n用简短的句子回答。';
+    await tester.enterText(field, description);
+    await tester.tap(save);
+    await _settle(tester);
+    expect(find.text('人格已保存'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await _settle(tester);
+
+    await tester.tap(find.byTooltip('设置'));
+    await _settle(tester);
+    expect(tester.widget<TextField>(field).controller!.text, description);
+    await tester.enterText(field, '');
+    await tester.tap(save);
+    await _settle(tester);
+    final prefs = await tester.runAsync(store.preferences);
+    expect(prefs?['chat_personality'], '');
+  });
+
   testWidgets(
     'shows scoped projects and read-only finance data while offline',
     (tester) async {
@@ -56,14 +90,23 @@ void main() {
             Entry(id, 'profile', date, {'field': '散步地点', 'note': note}),
           );
         }
-        await store.saveEntry(
-          Entry('bill', 'finance', dayKey(DateTime.now()), {
-            'direction': 'expense',
-            'category': '餐饮',
-            'currency': 'CNY',
-            'minor': 1250,
-          }),
-        );
+        final now = DateTime.now();
+        final previousMonth = dayKey(DateTime(now.year, now.month - 1));
+        for (final (id, day, direction, category, minor) in [
+          ('bill', dayKey(now), 'expense', '餐饮', 1250),
+          ('pay', dayKey(now), 'income', '工资', 5400),
+          ('previous-bill', previousMonth, 'expense', '餐饮', 1000),
+          ('previous-pay', previousMonth, 'income', '工资', 4000),
+        ]) {
+          await store.saveEntry(
+            Entry(id, 'finance', day, {
+              'direction': direction,
+              'category': category,
+              'currency': 'CNY',
+              'minor': minor,
+            }),
+          );
+        }
       });
 
       await tester.pumpWidget(SoXin(store));
@@ -89,6 +132,31 @@ void main() {
       expect(find.text('近 6 个月收支'), findsOneWidget);
       expect(find.textContaining('支出 12.50'), findsOneWidget);
       expect(find.text('Health history'), findsNothing);
+      final chart = tester.widget<CustomPaint>(
+        find.descendant(
+          of: find.byWidgetPredicate(
+            (widget) =>
+                widget is Semantics &&
+                widget.properties.label == '近六个月收入及支出折线图',
+          ),
+          matching: find.byType(CustomPaint),
+        ),
+      );
+      final canvas = TestRecordingCanvas();
+      chart.painter!.paint(canvas, const Size(320, 94));
+      final lineColors = [
+        for (final call in canvas.invocations)
+          if (call.invocation.memberName == #drawLine)
+            (call.invocation.positionalArguments.last as Paint).color
+                .toARGB32(),
+      ];
+      expect(
+        lineColors,
+        containsAll([
+          Colors.green.shade800.toARGB32(),
+          Colors.red.shade800.toARGB32(),
+        ]),
+      );
 
       Finder destination(String text) => find.descendant(
         of: find.byType(NavigationBar),
@@ -102,6 +170,15 @@ void main() {
       expect(find.text('燕麦'), findsOneWidget);
       expect(find.text('250 mL'), findsOneWidget);
       expect(find.byIcon(Icons.add), findsNothing);
+      Size tileSize(String label) => tester.getSize(
+        find.ancestor(of: find.text(label), matching: find.byType(InkWell)),
+      );
+      final mealHeight = tileSize('早餐').height;
+      for (final label in ['饮水', '睡眠']) {
+        final tile = tileSize(label);
+        expect(tile.height, mealHeight);
+        expect(tile.width, greaterThan(tile.height));
+      }
       final charts = find.byWidgetPredicate(
         (widget) => widget is Semantics && widget.properties.label == '饮水量折线图',
       );
@@ -121,20 +198,21 @@ void main() {
       });
       await _settle(tester);
       expect(find.text('500 mL'), findsOneWidget);
-      await tester.tap(find.text('个人资料与历史'));
+      await tester.tap(find.text('个人'));
       await _settle(tester);
       expect(find.text('散步地点 · 公园'), findsOneWidget);
       expect(find.text('散步地点 · 海边'), findsOneWidget);
       expect(find.text('$earlier · 历史'), findsOneWidget);
       await tester.tap(find.byTooltip('设置'));
       await _settle(tester);
-      expect(find.text('个人资料与历史'), findsNothing);
+      expect(find.text('个人'), findsNothing);
       await tester.binding.handlePopRoute();
       await _settle(tester);
       await tester.tap(find.text('财务'));
       await _settle(tester);
       expect(find.text('本月结余'), findsOneWidget);
       expect(find.text('记一笔'), findsNothing);
+      expect(find.text('前往 Finance 对话'), findsNothing);
       await tester.tap(find.text('餐饮'));
       await _settle(tester);
       expect(find.text('12.50'), findsWidgets);
@@ -142,7 +220,7 @@ void main() {
       await tester.binding.handlePopRoute();
       await _settle(tester);
 
-      await tester.tap(find.text('前往 Finance 对话'));
+      await tester.tap(destination('对话'));
       await _settle(tester);
       expect(find.text('近 6 个月收支'), findsOneWidget);
     },

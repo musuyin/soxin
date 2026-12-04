@@ -6,15 +6,9 @@ import 'records.dart';
 import 'store.dart';
 
 class FinanceScreen extends StatefulWidget {
-  const FinanceScreen(
-    this.store, {
-    super.key,
-    required this.refresh,
-    required this.onOpenChat,
-  });
+  const FinanceScreen(this.store, {super.key, required this.refresh});
   final Store store;
   final int refresh;
-  final VoidCallback onOpenChat;
 
   @override
   State<FinanceScreen> createState() => _FinanceScreenState();
@@ -154,15 +148,6 @@ class _FinanceScreenState extends State<FinanceScreen> {
                   ),
                 ],
               ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              onPressed: widget.onOpenChat,
-              icon: const Icon(Icons.chat_bubble_outline),
-              label: const Text('前往 Finance 对话'),
             ),
           ),
           if (snapshot.hasError)

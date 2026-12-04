@@ -8,16 +8,10 @@ import 'store.dart';
 enum _DataSection { health, finance, profile }
 
 class DataScreen extends StatefulWidget {
-  const DataScreen(
-    this.store, {
-    super.key,
-    required this.refresh,
-    required this.onOpenFinanceChat,
-  });
+  const DataScreen(this.store, {super.key, required this.refresh});
 
   final Store store;
   final int refresh;
-  final VoidCallback onOpenFinanceChat;
 
   @override
   State<DataScreen> createState() => _DataScreenState();
@@ -38,10 +32,7 @@ class _DataScreenState extends State<DataScreen> {
             segments: const [
               ButtonSegment(value: _DataSection.health, label: Text('健康')),
               ButtonSegment(value: _DataSection.finance, label: Text('财务')),
-              ButtonSegment(
-                value: _DataSection.profile,
-                label: Text('个人资料与历史'),
-              ),
+              ButtonSegment(value: _DataSection.profile, label: Text('个人')),
             ],
             selected: {section},
             onSelectionChanged: (choice) =>
@@ -58,7 +49,6 @@ class _DataScreenState extends State<DataScreen> {
           _DataSection.finance => FinanceScreen(
             widget.store,
             refresh: widget.refresh,
-            onOpenChat: widget.onOpenFinanceChat,
           ),
           _DataSection.profile => ProfileScreen(
             widget.store,

@@ -337,11 +337,12 @@ class _DiaryGrid extends StatelessWidget {
           child: LayoutBuilder(
             builder: (context, box) {
               final scaledText = MediaQuery.textScalerOf(context).scale(14);
+              final rowHeight = math.max(
+                (box.maxWidth - meals.length + 1) / meals.length,
+                scaledText * 2 + 16,
+              );
               Widget row(List<_DiaryTile> tiles) => SizedBox(
-                height: math.max(
-                  (box.maxWidth - tiles.length + 1) / tiles.length,
-                  scaledText * 2 + 16,
-                ),
+                height: rowHeight,
                 child: Row(
                   children: [
                     for (var i = 0; i < tiles.length; i++) ...[

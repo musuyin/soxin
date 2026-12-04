@@ -32,12 +32,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
   );
   late final chat = TextEditingController(text: original.chatModel);
   late final memory = TextEditingController(text: original.memoryModel);
+  late final personality = TextEditingController(
+    text: prefs['chat_personality'],
+  );
   final keyInput = TextEditingController();
   bool busy = false;
 
   @override
   void dispose() {
-    for (final controller in [address, chat, memory, keyInput]) {
+    for (final controller in [address, chat, memory, personality, keyInput]) {
       controller.dispose();
     }
     super.dispose();
@@ -223,6 +226,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     MaterialPageRoute(builder: (_) => const UpdateScreen()),
                   ),
           ),
+        _heading('对话人格'),
+        TextField(
+          controller: personality,
+          enabled: !busy,
+          minLines: 3,
+          maxLines: 6,
+          maxLength: 4000,
+          decoration: const InputDecoration(
+            labelText: '人格描述',
+            hintText: '例如：称呼我为小林，语气温和，回答简洁。',
+            alignLabelWithHint: true,
+          ),
+        ),
+        const Text('保存后会随对话发送给模型。清空并保存可恢复默认风格。'),
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: FilledButton(
+            onPressed: busy
+                ? null
+                : () {
+                    FocusScope.of(context).unfocus();
+                    perform(() async {
+                      await _savePreference(
+                        'chat_personality',
+                        personality.text.trim(),
+                      );
+                      return '人格已保存';
+                    });
+                  },
+            child: const Text('保存人格'),
+          ),
+        ),
         _heading('个人设置'),
         _options('性别', 'sex', const {
           'unspecified': '未设置',

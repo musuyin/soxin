@@ -13,6 +13,7 @@ import 'package:soxin/turns.dart';
 
 class FixtureModels implements ModelProvider {
   final models = <String>[];
+  final requests = <({String instructions, ModelMessage input})>[];
   bool offline = false;
   bool sawPhoto = false;
   bool recalled = false;
@@ -26,6 +27,7 @@ class FixtureModels implements ModelProvider {
   }) async {
     if (offline) throw StateError('Offline');
     models.add(model);
+    requests.add((instructions: instructions, input: messages.last));
     if (instructions.startsWith('Plan')) {
       if (!messages.last.text.contains('recall')) return '{"queries":[]}';
       final today = dayKey(DateTime.now());
@@ -189,6 +191,63 @@ void main() {
   });
 
   test(
+    'uses the saved personality only for chat, including on retry',
+    () async {
+      final store = Store(NativeDatabase.memory());
+      addTearDown(store.close);
+      final fixture = FixtureModels();
+      final coordinator = Turns(store, (_) async => fixture);
+      final conversation = await store.createConversation(
+        'Personality fixture',
+        project: ChatProject.health,
+      );
+
+      Future<void> expectPersonality(String id, String? description) async {
+        fixture.requests.clear();
+        await coordinator.run(id);
+        expect((await store.turn(id))['reply'], 'Fixture reply');
+        expect(fixture.requests, hasLength(3));
+        final chat = fixture.requests[1];
+        expect(chat.instructions, contains(ChatProject.health.instructions));
+        expect(chat.input.text, 'How did I sleep?');
+        if (description == null) {
+          expect(chat.instructions, isNot(contains('人格偏好')));
+        } else {
+          expect(chat.instructions, contains(description));
+          expect(
+            fixture.requests[0].instructions,
+            isNot(contains(description)),
+          );
+          expect(
+            fixture.requests[2].instructions,
+            isNot(contains(description)),
+          );
+        }
+      }
+
+      const first = 'Use a calm tone.\nCall me River.';
+      await store.savePreferences({'chat_personality': first});
+      await store.addTurn('saved', conversation, 'How did I sleep?', '{}');
+      await expectPersonality('saved', first);
+
+      await store.addTurn('retry', conversation, 'How did I sleep?', '{}');
+      fixture.offline = true;
+      await coordinator.run('retry');
+      expect((await store.turn('retry'))['error'], 'Offline');
+      const updated = 'Call me Lake.';
+      await store.savePreferences({'chat_personality': updated});
+      fixture.offline = false;
+      await expectPersonality('retry', updated);
+      expect(fixture.requests[1].instructions, isNot(contains(first)));
+
+      await store.savePreferences({'chat_personality': ''});
+      await store.addTurn('cleared', conversation, 'How did I sleep?', '{}');
+      await expectPersonality('cleared', null);
+      expect(fixture.requests[1].instructions, isNot(contains(updated)));
+    },
+  );
+
+  test(
     'model proposal rechecks the revision before applying the batch',
     () async {
       final store = Store(NativeDatabase.memory());
@@ -233,6 +292,10 @@ void main() {
           final body = jsonDecode(request.body);
           expect(body['model'], settings.chatModel);
           final messages = body[isDeepSeek ? 'input' : 'messages'] as List;
+          expect(
+            isDeepSeek ? body['instructions'] : messages.first['content'],
+            'fixture',
+          );
           expect(
             messages.last['content'][1]['type'],
             isDeepSeek ? 'input_image' : 'image_url',

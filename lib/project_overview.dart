@@ -142,6 +142,9 @@ class _FinanceOverviewState extends State<_FinanceOverview> {
     final months = financeMonths(widget.rows, widget.today, code);
     final current = months[selectedMonth];
     final colors = Theme.of(context).colorScheme;
+    final dark = colors.brightness == Brightness.dark;
+    final incomeColor = dark ? Colors.green.shade300 : Colors.green.shade800;
+    final expenseColor = dark ? Colors.red.shade300 : Colors.red.shade800;
     final text = Theme.of(context).textTheme;
     final hasData = months.any((month) => month.totals != null);
     return Column(
@@ -168,17 +171,20 @@ class _FinanceOverviewState extends State<_FinanceOverview> {
         Wrap(
           spacing: 16,
           runSpacing: 4,
-          children: [
-            _Legend(colors.primary, '收入'),
-            _Legend(colors.tertiary, '支出'),
-          ],
+          children: [_Legend(incomeColor, '收入'), _Legend(expenseColor, '支出')],
         ),
         const SizedBox(height: 4),
         Semantics(
           label: '近六个月收入及支出折线图',
           child: CustomPaint(
             size: const Size(double.infinity, 94),
-            painter: _FinanceLines(months, selectedMonth, colors),
+            painter: _FinanceLines(
+              months,
+              selectedMonth,
+              gridColor: colors.outlineVariant,
+              incomeColor: incomeColor,
+              expenseColor: expenseColor,
+            ),
           ),
         ),
         Row(
@@ -236,17 +242,25 @@ class _Legend extends StatelessWidget {
 }
 
 class _FinanceLines extends CustomPainter {
-  _FinanceLines(this.months, this.selected, this.colors);
+  _FinanceLines(
+    this.months,
+    this.selected, {
+    required this.gridColor,
+    required this.incomeColor,
+    required this.expenseColor,
+  });
 
   final List<FinanceMonth> months;
   final int selected;
-  final ColorScheme colors;
+  final Color gridColor;
+  final Color incomeColor;
+  final Color expenseColor;
 
   @override
   void paint(Canvas canvas, Size size) {
     final padding = size.width / (months.length * 2);
     final bottom = size.height - 5;
-    final grid = Paint()..color = colors.outlineVariant;
+    final grid = Paint()..color = gridColor;
     double x(int index) => padding * (1 + index * 2);
     for (var i = 0; i < 3; i++) {
       final y = 5 + (bottom - 5) * i / 2;
@@ -287,13 +301,15 @@ class _FinanceLines extends CustomPainter {
       }
     }
 
-    series(colors.primary, (totals) => totals.income);
-    series(colors.tertiary, (totals) => totals.expense);
+    series(incomeColor, (totals) => totals.income);
+    series(expenseColor, (totals) => totals.expense);
   }
 
   @override
   bool shouldRepaint(covariant _FinanceLines oldDelegate) =>
       oldDelegate.months != months ||
       oldDelegate.selected != selected ||
-      oldDelegate.colors != colors;
+      oldDelegate.gridColor != gridColor ||
+      oldDelegate.incomeColor != incomeColor ||
+      oldDelegate.expenseColor != expenseColor;
 }

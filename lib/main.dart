@@ -125,11 +125,10 @@ class _HomeState extends State<_Home> {
     });
   }
 
-  void _selectProject(ChatProject value, {bool openChat = false}) {
-    if (!openChat && project == value) return;
+  void _selectProject(ChatProject value) {
+    if (project == value) return;
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
-      if (openChat) tab = 0;
       project = value;
       openedProjects.add(value);
       refresh++;
@@ -220,12 +219,7 @@ class _HomeState extends State<_Home> {
         else
           const Center(child: CircularProgressIndicator()),
         if (openedData)
-          DataScreen(
-            widget.store,
-            refresh: refresh,
-            onOpenFinanceChat: () =>
-                _selectProject(ChatProject.finance, openChat: true),
-          )
+          DataScreen(widget.store, refresh: refresh)
         else
           const SizedBox(),
       ],
