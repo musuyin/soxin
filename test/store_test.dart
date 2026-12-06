@@ -91,8 +91,8 @@ void main() {
       expect(points[4].value, 0);
       expect(points[4].partial, true);
       expect(points[3].value, isNull);
-      expect(points[5].value, 0);
-      expect(points[5].carried, isTrue);
+      expect(points[5].value, isNull);
+      expect(points[5].carried, isFalse);
       expect(rows.first.sleepHours, 7.5);
     },
   );
@@ -304,6 +304,39 @@ void main() {
     expect(points[3].carried, isTrue);
     expect(restingEnergy(70, 175, 30, 'male'), 1648.75);
     expect(restingEnergy(70, 175, null, 'male'), isNull);
+  });
+
+  test('only height and weight carry forward across a missing day', () {
+    const day = '2026-11-01';
+    const rows = [
+      Entry('meal', 'meal', day, {'kcal': 250}),
+      Entry('water', 'water', day, {'ml': 200}),
+      Entry('sleep', 'sleep', day, {
+        'start': '2026-10-31T23:00:00',
+        'end': '2026-11-01T07:00:00',
+      }),
+      Entry('height', 'body', day, {'metric': 'height', 'value': 175}),
+      Entry('weight', 'body', day, {'metric': 'weight', 'value': 65}),
+      Entry('waist', 'body', day, {'metric': 'waist', 'value': 70}),
+    ];
+    for (final metric in [
+      'kcal',
+      'water',
+      'sleep',
+      'waist',
+      'height',
+      'weight',
+    ]) {
+      final points = trendPoints(rows, metric, DateTime(2026, 11, 2), 2);
+      expect(points.first.value, isNotNull, reason: metric);
+      final carries = metric == 'height' || metric == 'weight';
+      expect(
+        points.last.value,
+        carries ? points.first.value : null,
+        reason: metric,
+      );
+      expect(points.last.carried, carries, reason: metric);
+    }
   });
 
   test('six month chart crosses years, skips empty months and keeps currencies separate', () {

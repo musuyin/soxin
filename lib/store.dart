@@ -14,7 +14,7 @@ class Store extends GeneratedDatabase {
   Store(super.executor);
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
   @override
   Iterable<TableInfo> get allTables => const [];
 
@@ -46,7 +46,7 @@ class Store extends GeneratedDatabase {
           id TEXT PRIMARY KEY NOT NULL, conversation TEXT NOT NULL REFERENCES conversations(id),
           input TEXT NOT NULL, reply TEXT, error TEXT, created TEXT NOT NULL,
           proposals TEXT, decision TEXT, settings TEXT,
-          legacy_photo_count INTEGER
+          legacy_photo_count INTEGER, cost TEXT, balance TEXT
         )
       ''');
       await customStatement(
@@ -64,6 +64,10 @@ class Store extends GeneratedDatabase {
             'INSERT INTO photos SELECT turn_id, 0, mime, bytes FROM single_photos',
           );
           await customStatement('DROP TABLE single_photos');
+        }
+        if (from < 4) {
+          await customStatement('ALTER TABLE turns ADD COLUMN cost TEXT');
+          await customStatement('ALTER TABLE turns ADD COLUMN balance TEXT');
         }
       });
     },
@@ -119,7 +123,6 @@ class Store extends GeneratedDatabase {
     String? category,
     String? metric,
     bool currentProfile = false,
-    bool knownCalories = false,
   }) async {
     final clauses = <String>[
       if (kind != null) 'kind = ?',
@@ -130,7 +133,6 @@ class Store extends GeneratedDatabase {
       if (category != null) "json_extract(fields, '\$.category') = ?",
       if (metric != null) "json_extract(fields, '\$.metric') = ?",
       if (currentProfile) "json_extract(fields, '\$.archived') = 0",
-      if (knownCalories) "json_extract(fields, '\$.kcal') IS NOT NULL",
     ];
     final includeWater = kind == null || kind == 'water';
     return (await customSelect(
@@ -375,19 +377,30 @@ class Store extends GeneratedDatabase {
         [jsonEncode(settings), id],
       );
 
-  Future<void> finishTurn(String id, String reply, List<Entry> proposals) =>
+  Future<void> finishTurn(
+    String id,
+    String reply,
+    List<Entry> proposals, {
+    String? cost,
+  }) => customStatement(
+    'UPDATE turns SET reply = ?, error = NULL, proposals = ?, cost = ? WHERE id = ? AND reply IS NULL',
+    [
+      reply,
+      jsonEncode(proposals.map((entry) => entry.toJson()).toList()),
+      cost,
+      id,
+    ],
+  );
+
+  Future<void> failTurn(String id, String error, {String? cost}) =>
       customStatement(
-        'UPDATE turns SET reply = ?, error = NULL, proposals = ? WHERE id = ? AND reply IS NULL',
-        [
-          reply,
-          jsonEncode(proposals.map((entry) => entry.toJson()).toList()),
-          id,
-        ],
+        'UPDATE turns SET error = ?, cost = ? WHERE id = ? AND reply IS NULL',
+        [error, cost, id],
       );
 
-  Future<void> failTurn(String id, String error) => customStatement(
-    'UPDATE turns SET error = ? WHERE id = ? AND reply IS NULL',
-    [error, id],
+  Future<void> saveReplyBalance(String id, String balance) => customStatement(
+    'UPDATE turns SET balance = ? WHERE id = ? AND reply IS NOT NULL',
+    [balance, id],
   );
 
   List<Entry> pendingProposals(Map<String, dynamic> turn) => [

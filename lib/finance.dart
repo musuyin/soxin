@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'donut_chart.dart';
 import 'edit_entry.dart';
 import 'finance_records.dart';
 import 'records.dart';
@@ -54,7 +55,7 @@ class _FinanceScreenState extends State<FinanceScreen> {
                 style: Theme.of(context).textTheme.titleLarge,
               ),
               subtitle: Text(
-                '${category.entries.length} 笔 · $currency ${amountText(category.minor, currency)}',
+                '本月合计 · $currency ${amountText(category.minor, currency)}',
               ),
             );
           }
@@ -187,34 +188,69 @@ class _FinanceScreenState extends State<FinanceScreen> {
           ),
         ),
       ),
-      for (final (direction, label) in [
-        ('expense', '支出分类'),
-        ('income', '收入分类'),
+      for (final (direction, label, total) in [
+        ('expense', '支出分类', totals.expense),
+        ('income', '收入分类', totals.income),
       ])
-        ..._categoryTiles(context, label, financeCategories(rows, direction)),
+        if (financeCategories(rows, direction) case final categories
+            when categories.isNotEmpty)
+          _categoryChart(context, label, total, categories),
     ];
   }
 
-  List<Widget> _categoryTiles(
+  Widget _categoryChart(
     BuildContext context,
     String label,
+    int total,
     List<FinanceCategory> categories,
   ) {
-    if (categories.isEmpty) return [];
-    return [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(4, 20, 4, 6),
-        child: Text(label, style: Theme.of(context).textTheme.titleLarge),
-      ),
-      for (final category in categories)
-        Card(
-          child: ListTile(
-            title: Text(category.name),
-            subtitle: Text('${category.entries.length} 笔'),
-            trailing: Text(amountText(category.minor, currency)),
-            onTap: () => _details(category),
-          ),
+    final theme = Theme.of(context);
+    return Card(
+      margin: const EdgeInsets.fromLTRB(4, 12, 4, 0),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        child: Column(
+          children: [
+            Text(label, style: theme.textTheme.titleMedium),
+            const SizedBox(height: 12),
+            DonutChart(
+              values: [for (final category in categories) category.minor],
+              center: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('本月合计 · $currency', style: theme.textTheme.labelMedium),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      amountText(total, currency),
+                      style: theme.textTheme.headlineSmall,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            for (final (index, category) in categories.indexed)
+              ListTile(
+                dense: true,
+                horizontalTitleGap: 12,
+                minLeadingWidth: 0,
+                leading: Icon(Icons.circle, size: 10, color: donutColor(index)),
+                title: Text(category.name),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(amountText(category.minor, currency)),
+                    const SizedBox(width: 12),
+                    Text(shareText(category.minor, total)),
+                    const Icon(Icons.chevron_right, size: 16),
+                  ],
+                ),
+                onTap: () => _details(category),
+              ),
+          ],
         ),
-    ];
+      ),
+    );
   }
 }

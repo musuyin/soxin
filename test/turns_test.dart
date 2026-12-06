@@ -52,6 +52,9 @@ class FixtureModels implements ModelProvider {
               'note': 'Synthetic soup',
               'kcal': 80,
               'estimated': true,
+              'carbs_g': 9,
+              'fat_g': 2,
+              'protein_g': 6,
             },
           },
         ],
@@ -109,6 +112,66 @@ class FinanceFixture implements ModelProvider {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'one DeepSeek turn totals three requests and saves the balance snapshot',
+    () async {
+      final store = Store(NativeDatabase.memory());
+      addTearDown(store.close);
+      final requests = <String>[];
+      final api = ModelApi(
+        const ModelSettings.defaults(),
+        'fixture',
+        client: MockClient((request) async {
+          requests.add(request.url.path);
+          if (request.method == 'GET') {
+            return http.Response(
+              '{"balance_infos":[{"currency":"CNY","total_balance":"10.50"}]}',
+              200,
+            );
+          }
+          final instructions =
+              jsonDecode(request.body)['instructions'] as String;
+          final response = switch (instructions) {
+            _ when instructions.startsWith('Plan') => '{"queries":[]}',
+            _ when instructions.startsWith('Extract') => '{"proposals":[]}',
+            _ => 'Synthetic reply',
+          };
+          return http.Response(
+            jsonEncode({
+              'output': [
+                {
+                  'type': 'message',
+                  'content': [
+                    {'type': 'output_text', 'text': response},
+                  ],
+                },
+              ],
+              'usage': {
+                'input_tokens': 200,
+                'input_tokens_details': {'cached_tokens': 100},
+                'output_tokens': 100,
+              },
+            }),
+            200,
+          );
+        }),
+      );
+      final conversation = await store.createConversation('Synthetic');
+      await store.addTurn('billed-turn', conversation, 'Example', '{}');
+      await Turns(store, (_) async => api).run('billed-turn');
+      final turn = await store.turn('billed-turn');
+      expect(turn['cost'], '本轮开销 · 估算 USD 0.000226–0.000452 · 900 tokens');
+      expect(turn['balance'], 'CNY 10.50');
+      expect(requests, [
+        '/responses',
+        '/responses',
+        '/responses',
+        '/user/balance',
+      ]);
+    },
+  );
   test('Health loads fresh daily totals without a retrieval query', () async {
     final store = Store(NativeDatabase.memory());
     addTearDown(store.close);

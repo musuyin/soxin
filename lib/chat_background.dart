@@ -12,9 +12,11 @@ class ChatBackground {
     if (--_active == 0) await _invoke('stop');
   }
 
-  Future<void> _invoke(String method) async {
+  Future<void> replyReady(String id) => _invoke('replyReady', id);
+
+  Future<void> _invoke(String method, [Object? arguments]) async {
     try {
-      await _channel.invokeMethod<void>(method);
+      await _channel.invokeMethod<void>(method, arguments);
     } on PlatformException {
       // The request can still finish while the process is available.
     } on MissingPluginException {

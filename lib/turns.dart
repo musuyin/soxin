@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'chat_background.dart';
 import 'chat_project.dart';
 import 'finance_records.dart' show financeCategories, financeTotal;
+import 'model_usage.dart';
 import 'models.dart';
 import 'records.dart';
 import 'store.dart';
@@ -23,8 +24,10 @@ class Turns {
   Future<void> run(
     String id, {
     void Function(ModelRequestStage)? onStage,
+    bool retry = false,
   }) async {
     if (!_active.add(id)) return;
+    final usage = <ModelUsage>[];
     try {
       final turn = await store.turn(id);
       if (turn['reply'] != null) return;
@@ -37,7 +40,9 @@ class Turns {
       models.validate();
       final photos = turn['photos'] as List<TurnPhoto>;
       if (photos.isNotEmpty && !models.images) throw StateError('此配置未启用图片输入');
-      final provider = await connect(models);
+      final connection = await connect(models);
+      final metered = connection is MeteredModelProvider ? connection : null;
+      final provider = metered?.metered(usage.add) ?? connection;
       final text = turn['input'] as String;
       final images = [
         for (final photo in photos)
@@ -120,13 +125,17 @@ class Turns {
         id,
         extractionFailed ? '$reply\n\n（本次记录提取未完成。）' : reply,
         proposals,
+        cost: turnCost(usage, retry: retry),
       );
+      await background.replyReady(id);
+      final balance = await metered?.balance();
+      if (balance != null) await store.saveReplyBalance(id, balance);
     } on Object catch (error) {
       await store.failTurn(id, switch (error) {
         StateError() => error.message.toString(),
         FormatException() => error.message,
         _ => '请求未完成，可以重试',
-      });
+      }, cost: usage.isEmpty ? null : turnCost(usage, retry: retry));
     } finally {
       _active.remove(id);
     }
@@ -257,10 +266,7 @@ class Turns {
           'expenseMinor': totals.expense,
           'minorUnitDigits': currencyDigits(currency!),
           'expenseCategoriesMinor': {
-            for (final cat in financeCategories(
-              rows,
-              'expense',
-            ).take(30))
+            for (final cat in financeCategories(rows, 'expense').take(30))
               cat.name: cat.minor,
           },
         });
@@ -287,7 +293,9 @@ class Turns {
       'Return JSON {"proposals":[{"kind":"meal","day":"YYYY-MM-DD","fields":{'
       '"slot":"lunch","note":"description","kcal":350,"estimated":true}}]}. '
       'Use an optional id only for explicit edits of a record in the supplied local context. '
-      'Fields by kind: meal {slot: breakfast|lunch|dinner|late_night|snack, note, optional kcal, estimated}; '
+      'Fields by kind: meal {slot: breakfast|lunch|dinner|late_night|snack, note, optional kcal, estimated, carbs_g, fat_g, protein_g}; '
+      'For meal records, use provided macronutrient grams or estimate them from the foods and portions. '
+      'Omit unknown values when the meal cannot be assessed. Keep existing grams for edits unrelated to the food or portion. '
       'water {ml}: combine additions for each day into one proposal without an id; '
       'for an explicit daily total correction use the supplied water id; '
       'sleep {start, end as local ISO timestamps, note} (day is wake date); '

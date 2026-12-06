@@ -338,7 +338,7 @@ class _ChatScreenState extends State<ChatScreen> {
         final prefs = ModelSettings.fromMap(await widget.store.preferences());
         await widget.store.changeTurnSettings(id, prefs.values);
       }
-      await widget.coordinator.run(id, onStage: _stage);
+      await widget.coordinator.run(id, onStage: _stage, retry: true);
     } on Object catch (error) {
       if (mounted) showError(context, error);
     } finally {
@@ -509,6 +509,20 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             ),
           ),
+        if (row['cost'] != null || row['balance'] != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
+            child: Text(
+              [
+                if (row['cost'] case final String cost) cost,
+                if (row['balance'] case final String balance)
+                  '回复后余额 · $balance',
+              ].join('\n'),
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
         if (pending.isNotEmpty)
           Card(
             child: Padding(
@@ -528,7 +542,10 @@ class _ChatScreenState extends State<ChatScreen> {
                           entry.day,
                           if (entry.kind == 'meal' &&
                               entry.fields['kcal'] != null)
-                            '${entry.fields['estimated'] == true ? '约 ' : ''}${valueText(entry.fields['kcal'])} kcal',
+                            '${valueText(entry.fields['kcal'])} kcal${entry.fields['estimated'] == true ? '（估算）' : ''}',
+                          if (entry.kind == 'meal' &&
+                              mealMacroText(entry).isNotEmpty)
+                            mealMacroText(entry),
                           if (entry.kind == 'finance')
                             '${entry.fields['currency']} ${amountText(entry.fields['minor'], entry.fields['currency'])}',
                           if (entry.kind == 'sleep')

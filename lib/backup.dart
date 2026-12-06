@@ -58,6 +58,9 @@ class BackupRow {
         if (data['input'] is! String ||
             data['conversation'] is! String ||
             (data['reply'] != null && data['reply'] is! String) ||
+            (data['cost'] != null &&
+                (data['cost'] is! String ||
+                    (data['cost'] as String).length > 240)) ||
             (data['legacy_photo_count'] != null &&
                 (data['legacy_photo_count'] is! int ||
                     (data['legacy_photo_count'] as int) < 0)) ||
@@ -156,6 +159,7 @@ extension CsvBackup on Store {
           'conversation': row.read<String>('conversation'),
           'input': row.read<String>('input'),
           'reply': row.readNullable<String>('reply'),
+          'cost': ?row.readNullable<String>('cost'),
           'decision': row.readNullable<String>('decision'),
           'legacy_photo_count': ?row.readNullable<int>('legacy_photo_count'),
         }),
@@ -242,7 +246,7 @@ extension CsvBackup on Store {
             );
           case 'turn':
             await customStatement(
-              'INSERT INTO turns (id, conversation, input, reply, decision, created, legacy_photo_count) VALUES (?, ?, ?, ?, ?, ?, ?)',
+              'INSERT INTO turns (id, conversation, input, reply, decision, created, legacy_photo_count, cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
               [
                 row.id,
                 row.data['conversation'],
@@ -251,6 +255,7 @@ extension CsvBackup on Store {
                 row.data['decision'],
                 row.date,
                 row.data['legacy_photo_count'],
+                row.data['cost'],
               ],
             );
           case 'photo':

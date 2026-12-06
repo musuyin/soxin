@@ -1,5 +1,6 @@
 import Flutter
 import UIKit
+import UserNotifications
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -9,6 +10,7 @@ import UIKit
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    UNUserNotificationCenter.current().delegate = self
     do {
       let manager = FileManager.default
       var directory = try manager
@@ -39,13 +41,36 @@ import UIKit
             self.endChatTask()
           }
         }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         result(nil)
       case "stop":
         self?.endChatTask()
         result(nil)
+      case "replyReady":
+        if let turn = call.arguments as? String {
+          let content = UNMutableNotificationContent()
+          content.title = "SoXin 已收到回复"
+          content.body = "打开 SoXin 查看对话"
+          content.sound = .default
+          let request = UNNotificationRequest(identifier: "reply:\(turn)", content: content, trigger: nil)
+          UNUserNotificationCenter.current().add(request)
+        }
+        result(nil)
       default:
         result(FlutterMethodNotImplemented)
       }
+    }
+  }
+
+  override func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    willPresent notification: UNNotification,
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
+    if notification.request.identifier.hasPrefix("reply:") {
+      completionHandler([.banner, .list, .sound])
+    } else {
+      super.userNotificationCenter(center, willPresent: notification, withCompletionHandler: completionHandler)
     }
   }
 

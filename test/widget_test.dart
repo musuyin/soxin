@@ -82,7 +82,7 @@ void main() {
       tester.widget<MarkdownBody>(find.byType(MarkdownBody)).data,
       '## 合成回复',
     );
-    expect(calls, ['start', 'stop']);
+    expect(calls, ['start', 'replyReady', 'stop']);
   });
   testWidgets(
     'Health refreshes old sessions and opens today at its latest Markdown',
@@ -212,6 +212,9 @@ void main() {
             'slot': 'breakfast',
             'note': '燕麦',
             'kcal': 180,
+            'carbs_g': 20,
+            'fat_g': 4,
+            'protein_g': 10,
           }),
         );
         await store.saveEntry(
@@ -318,7 +321,9 @@ void main() {
       expect(find.text('今天的日记'), findsNothing);
       expect(find.text('身体测量'), findsNothing);
       expect(find.text('燕麦'), findsNothing);
-      expect(find.text('180 kcal'), findsOneWidget);
+      expect(find.text('热量单位 kcal'), findsOneWidget);
+      expect(find.text('180 kcal'), findsNothing);
+      expect(find.text('51.3%'), findsOneWidget);
       expect(find.text('250 mL'), findsOneWidget);
       expect(find.byIcon(Icons.add), findsNothing);
       Size tileSize(String label) => tester.getSize(
@@ -336,16 +341,20 @@ void main() {
       expect(charts, findsOneWidget);
       final earlier = dayKey(shiftDay(DateTime.now(), -12));
       expect(find.text(earlier), findsWidgets);
+      await tester.ensureVisible(find.text('7 天'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('7 天'));
       await _settle(tester);
       expect(find.text(earlier), findsNothing);
       expect(find.text(dayKey(shiftDay(DateTime.now(), -6))), findsWidgets);
+      await tester.drag(find.byType(ListView).first, const Offset(0, 2000));
+      await _settle(tester);
       await tester.tap(find.text('早餐'));
       await _settle(tester);
       expect(find.text('燕麦'), findsOneWidget);
       await tester.binding.handlePopRoute();
       await _settle(tester);
-      expect(find.text('340 kcal'), findsOneWidget);
+      expect(find.text('340'), findsOneWidget);
       await tester.tap(find.text('锻炼消耗'));
       await _settle(tester);
       expect(find.text('室内骑行'), findsOneWidget);
@@ -379,14 +388,25 @@ void main() {
       expect(find.text('本月结余'), findsOneWidget);
       expect(find.text('记一笔'), findsNothing);
       expect(find.text('前往 Finance 对话'), findsNothing);
+      await tester.ensureVisible(find.text('餐饮'));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.widgetWithText(ListTile, '餐饮'),
+          matching: find.text('100.0%'),
+        ),
+        findsOneWidget,
+      );
       await tester.tap(find.text('餐饮'));
       await _settle(tester);
       expect(find.text('12.50'), findsWidgets);
-      expect(find.text('1 笔 · CNY 12.50'), findsOneWidget);
+      expect(find.text('本月合计 · CNY 12.50'), findsOneWidget);
       expect(find.byIcon(Icons.edit_outlined), findsNothing);
       await tester.binding.handlePopRoute();
       await _settle(tester);
 
+      await tester.drag(find.byType(ListView).first, const Offset(0, 2000));
+      await _settle(tester);
       await tester.tap(find.byTooltip('下个月'));
       await tester.pump();
       expect(find.text('本月结余'), findsNothing);

@@ -16,6 +16,28 @@ const bodyMetrics = {
   'thigh': '大腿围',
 };
 
+const mealMacros = {
+  'carbs_g': ('碳水', 4),
+  'fat_g': ('脂肪', 9),
+  'protein_g': ('蛋白质', 4),
+};
+
+String mealMacroText(Entry meal) {
+  final parts = [
+    for (final MapEntry(key: field, value: (label, factor))
+        in mealMacros.entries)
+      if (meal.fields[field] case final num grams)
+        (label: label, grams: grams, kcal: grams * factor),
+  ];
+  final total = parts.fold<num>(0, (sum, part) => sum + part.kcal);
+  final hasShares = parts.length == mealMacros.length && total > 0;
+  return [
+    for (final part in parts)
+      '${part.label} ${valueText(part.grams)} g'
+          '${hasShares ? '（${(100 * part.kcal / total).toStringAsFixed(1)}%）' : ''}',
+  ].join(' · ');
+}
+
 const recordNames = {
   'meal': '餐食',
   'water': '饮水',
@@ -157,6 +179,11 @@ class Entry {
           data['kcal'] = number('kcal', maximum: 100000);
         }
         data['estimated'] = fields['estimated'] == true && data['kcal'] != null;
+        for (final field in mealMacros.keys) {
+          if (fields[field] != null) {
+            data[field] = number(field, maximum: 25000);
+          }
+        }
         if (fields['legacy_slot'] != null) {
           data['legacy_slot'] = label('legacy_slot');
         }
@@ -363,34 +390,25 @@ List<TrendPoint> trendPoints(
           },
         );
   final start = dayKey(shiftDay(end, 1 - days));
-  final earlier = grouped.keys.where((key) => key.compareTo(start) < 0).toList()
-    ..sort((a, b) => b.compareTo(a));
-  ({double? value, bool partial}) previous = (value: null, partial: false);
-  for (final key in earlier) {
-    final observation = summarize(grouped[key]!);
-    if (observation.value != null) {
-      previous = observation;
-      break;
+  final carries = metric == 'height' || metric == 'weight';
+  String? priorDay;
+  if (carries) {
+    for (final key in grouped.keys) {
+      if (key.compareTo(start) < 0 &&
+          (priorDay == null || key.compareTo(priorDay) > 0)) {
+        priorDay = key;
+      }
     }
   }
+  var previous = priorDay == null ? null : summarize(grouped[priorDay]!).value;
   return List.generate(days, (index) {
     final key = dayKey(shiftDay(end, index - days + 1));
     final rows = grouped[key];
     if (rows == null) {
-      return TrendPoint(
-        key,
-        previous.value,
-        partial: previous.partial,
-        carried: previous.value != null,
-      );
+      return TrendPoint(key, previous, carried: previous != null);
     }
     final observation = summarize(rows);
-    if (observation.value != null) previous = observation;
-    return TrendPoint(
-      key,
-      observation.value ?? previous.value,
-      partial: observation.partial,
-      carried: observation.value == null && previous.value != null,
-    );
+    if (carries) previous = observation.value;
+    return TrendPoint(key, observation.value, partial: observation.partial);
   });
 }

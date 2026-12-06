@@ -110,6 +110,13 @@ class _EditorState extends State<_Editor> {
               ? null
               : (num.tryParse(input('kcal')) ??
                     (throw const FormatException('热量应为数字')));
+          for (final MapEntry(key: field, value: (label, _))
+              in mealMacros.entries) {
+            final value = input(field);
+            fields[field] = value.isEmpty
+                ? null
+                : num.tryParse(value) ?? (throw FormatException('$label应为数字'));
+          }
         case 'water':
           fields['ml'] = num.tryParse(input('ml'));
           fields['time'] ??=
@@ -236,6 +243,9 @@ class _EditorState extends State<_Editor> {
             if (kind == 'meal') ...[
               dropdown('slot', '餐次', meals),
               text('kcal', '热量（kcal，可留空）', numeric: true),
+              for (final MapEntry(key: field, value: (label, _))
+                  in mealMacros.entries)
+                text(field, '$label（g，可留空）', numeric: true),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('估算热量'),

@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
+import 'model_usage.dart';
+
 enum ApiKind { deepseek, compatible }
 
 class ModelSettings {
@@ -115,11 +117,54 @@ abstract interface class ModelProvider {
   });
 }
 
-class ModelApi implements ModelProvider {
-  ModelApi(this.settings, this.key, {this.client});
+abstract interface class MeteredModelProvider implements ModelProvider {
+  ModelProvider metered(void Function(ModelUsage) record);
+  Future<String?> balance();
+}
+
+class ModelApi implements MeteredModelProvider {
+  ModelApi(this.settings, this.key, {this.client, this.onUsage});
   final ModelSettings settings;
   final String key;
   final http.Client? client;
+  final void Function(ModelUsage)? onUsage;
+
+  @override
+  ModelProvider metered(void Function(ModelUsage) record) =>
+      ModelApi(settings, key, client: client, onUsage: record);
+
+  @override
+  Future<String?> balance() async {
+    if (settings.kind != ApiKind.deepseek) return null;
+    final connection = client ?? http.Client();
+    try {
+      final request =
+          http.Request('GET', Uri.https('api.deepseek.com', '/user/balance'))
+            ..followRedirects = false
+            ..headers['Authorization'] = 'Bearer $key';
+      final read = await connection
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(const Duration(seconds: 3));
+      if (read.statusCode != 200) return null;
+      final data = jsonDecode(read.body);
+      final balances = data is Map ? data['balance_infos'] : null;
+      if (balances is! List) return null;
+      final values = [
+        for (final balance in balances.whereType<Map>())
+          if (['CNY', 'USD'].contains(balance['currency']) &&
+              balance['total_balance'] is String &&
+              RegExp(r'^-?\d{1,18}(?:\.\d{1,12})?$')
+                  .hasMatch(balance['total_balance']))
+            '${balance['currency']} ${balance['total_balance']}',
+      ];
+      return values.isEmpty ? null : values.toSet().join(' / ');
+    } on Object {
+      return null;
+    } finally {
+      if (client == null) connection.close();
+    }
+  }
 
   @override
   Future<String> complete(
@@ -172,6 +217,7 @@ class ModelApi implements ModelProvider {
       body['max_tokens'] = 2048;
     }
     final connection = client ?? http.Client();
+    var usage = const ModelUsage(null, null, null);
     try {
       final request = _ModelRequest(settings.endpoint, onStage)
         ..followRedirects = false
@@ -197,6 +243,14 @@ class ModelApi implements ModelProvider {
           const Duration(seconds: 60),
         ),
       );
+      if (data is Map && onUsage != null) {
+        usage = ModelUsage.read(
+          data['usage'],
+          deepseek: responses,
+          openRouter: settings.endpoint.authority == 'openrouter.ai',
+          model: model,
+        );
+      }
       final String result;
       if (responses) {
         if (data['status'] != null && data['status'] != 'completed') {
@@ -227,6 +281,7 @@ class ModelApi implements ModelProvider {
       throw StateError('模型返回了无法读取的响应');
     } finally {
       if (client == null) connection.close();
+      onUsage?.call(usage);
     }
   }
 }

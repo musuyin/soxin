@@ -6,9 +6,11 @@ Records and conversations live in the app's private SQLite database. Data, histo
 
 Chat opens at the latest messages, supports up to eight photos in one turn, and renders replies as selectable Markdown. Configure each project's conversation refresh frequency in **设置 → 会话刷新**. General keeps its session by default, Health starts a new session each day, and Finance starts a new session each month.
 
-In Data, tap a meal slot, water, or workout tile to see or edit the day's details. BMI uses the recorded height and weight. Set sex and birth date in **设置 → 个人设置** for the daily resting energy estimate.
+SoXin posts a local notification after saving a reply when notifications are allowed. The turn displays model usage, DeepSeek's estimated cost and available balance snapshot, or the cost reported by OpenRouter when configured as the compatible provider.
 
-In **数据 → 财务**, choose a month and currency to view the balance. Tap an income or expense category to see its subtotal and individual transactions. When that month has no entries in the selected currency, the statement shows an empty state.
+In Data, tap a meal slot, water, or workout tile to see or edit the day's details. The daily health card compares recorded intake with estimated resting energy and shows the carbohydrate, fat, and protein energy shares when grams are available. Set sex and birth date in **设置 → 个人设置** for the resting energy estimate. Height and weight are carried forward for their own values and for BMI.
+
+In **数据 → 财务**, choose a month and currency to view the balance and category donuts for income and expenses. Each category shows its amount and share of the corresponding monthly total. Tap a category to see the underlying entries.
 
 Download the Android ARM64 preview APK from [GitHub Releases](https://github.com/musuyin/soxin/releases).
 

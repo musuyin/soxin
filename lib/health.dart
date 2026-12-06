@@ -210,7 +210,7 @@ class _HealthScreenState extends State<HealthScreen> {
       'meal' =>
         entry.fields['kcal'] == null
             ? '热量未填'
-            : '${entry.fields['estimated'] == true ? '约 ' : ''}${valueText(entry.fields['kcal'])} kcal',
+            : '${valueText(entry.fields['kcal'])} kcal${entry.fields['estimated'] == true ? '（估算）' : ''}',
       'sleep' => '${entry.fields['start']} → ${entry.fields['end']}',
       'workout' => [
         if (entry.fields['kcal'] case final num kcal)
@@ -225,6 +225,8 @@ class _HealthScreenState extends State<HealthScreen> {
       entry.day,
       if (details.isNotEmpty)
         details.replaceAll('T', ' ').replaceAll(':00.000', ''),
+      if (entry.kind == 'meal' && mealMacroText(entry).isNotEmpty)
+        mealMacroText(entry),
       if (entry.fields['legacy_slot'] case final String legacy) '旧版餐次 $legacy',
     ].join(' · ');
   }
@@ -232,9 +234,7 @@ class _HealthScreenState extends State<HealthScreen> {
   String _energy(Iterable<Entry> entries) {
     final total = totalFor(entries, (row) => row.fields['kcal']);
     if (total.value == null) return '—';
-    final approximate =
-        total.partial || entries.any((row) => row.fields['estimated'] == true);
-    return '${approximate ? '≈' : ''}${valueText(total.value!)} kcal';
+    return valueText(total.value!);
   }
 
   @override
@@ -285,6 +285,14 @@ class _HealthScreenState extends State<HealthScreen> {
             ],
           ),
           const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.only(right: 4, bottom: 4),
+            child: Text(
+              '热量单位 kcal',
+              textAlign: TextAlign.end,
+              style: Theme.of(context).textTheme.labelSmall,
+            ),
+          ),
           _DiaryGrid(
             meals: [
               for (final slot in meals.entries)

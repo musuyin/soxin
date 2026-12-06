@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'donut_chart.dart';
 import 'records.dart';
 import 'store.dart';
 
@@ -75,27 +76,13 @@ class _HealthTrendsState extends State<HealthTrends>
     final from = dayKey(_Range.quarter.start(widget.end));
     final to = dayKey(widget.end);
     final before = dayKey(shiftDay(parseDay(from), -1));
-    Future<List<Entry>> previousDay(String kind) async {
-      final last = (await widget.store.entries(
-        kind: kind,
-        to: before,
-        limit: 1,
-        knownCalories: kind == 'meal',
-      )).firstOrNull;
-      return last == null
-          ? []
-          : widget.store.entries(kind: kind, from: last.day, to: last.day);
-    }
-
     final (first, rows, prefs) = await (
       widget.store.firstHealthTrendDay(),
       Future.wait([
-        for (final kind in ['meal', 'water', 'sleep']) ...[
+        for (final kind in ['meal', 'water', 'sleep'])
           widget.store.entries(kind: kind, from: from, to: to),
-          previousDay(kind),
-        ],
         widget.store.entries(kind: 'body', from: from, to: to),
-        for (final metric in bodyMetrics.keys)
+        for (final metric in ['height', 'weight'])
           widget.store.entries(
             kind: 'body',
             metric: metric,
@@ -114,18 +101,6 @@ class _HealthTrendsState extends State<HealthTrends>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('趋势', style: Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height: 8),
-        SegmentedButton<_Range>(
-          showSelectedIcon: false,
-          segments: [
-            for (final choice in _Range.values)
-              ButtonSegment(value: choice, label: Text(choice.label)),
-          ],
-          selected: {range},
-          onSelectionChanged: (value) => setState(() => range = value.single),
-        ),
-        const SizedBox(height: 8),
         FutureBuilder(
           future: records,
           builder: (context, snapshot) {
@@ -188,9 +163,27 @@ class _HealthTrendsState extends State<HealthTrends>
             final energy = height == null || weight == null
                 ? null
                 : restingEnergy(weight, height, age, prefs['sex']);
+            final dailyMeals = entries
+                .where((row) => row.kind == 'meal' && row.day == end)
+                .toList();
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                _DailyNutrition(dailyMeals, energy),
+                const SizedBox(height: 20),
+                Text('趋势', style: Theme.of(context).textTheme.titleLarge),
+                const SizedBox(height: 8),
+                SegmentedButton<_Range>(
+                  showSelectedIcon: false,
+                  segments: [
+                    for (final choice in _Range.values)
+                      ButtonSegment(value: choice, label: Text(choice.label)),
+                  ],
+                  selected: {range},
+                  onSelectionChanged: (value) =>
+                      setState(() => range = value.single),
+                ),
+                const SizedBox(height: 8),
                 Card(
                   child: ListTile(
                     title: const Text('身高'),
@@ -199,20 +192,6 @@ class _HealthTrendsState extends State<HealthTrends>
                     ),
                     trailing: const Icon(Icons.edit_outlined, size: 18),
                     onTap: () => widget.onBodyRecords('height', heights),
-                  ),
-                ),
-                Card(
-                  child: ListTile(
-                    title: Text(
-                      energy == null
-                          ? '每日静息代谢参考'
-                          : '每日静息代谢参考 · ${energy.round()} kcal',
-                    ),
-                    subtitle: Text(
-                      energy == null
-                          ? '需要身高、体重，以及设置中的性别和出生日期（18 岁以上）'
-                          : 'Mifflin–St Jeor 公式估算',
-                    ),
                   ),
                 ),
                 for (final MapEntry(key: metric, value: (label, unit))
@@ -231,6 +210,125 @@ class _HealthTrendsState extends State<HealthTrends>
           },
         ),
       ],
+    );
+  }
+}
+
+class _DailyNutrition extends StatelessWidget {
+  const _DailyNutrition(this.meals, this.resting);
+
+  final List<Entry> meals;
+  final double? resting;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final intake = totalFor(meals, (meal) => meal.fields['kcal']);
+    final grams = [
+      for (final field in mealMacros.keys)
+        totalFor(meals, (meal) => meal.fields[field]),
+    ];
+    final calories = [
+      for (final (index, (_, kcalPerGram)) in mealMacros.values.indexed)
+        (grams[index].value ?? 0) * kcalPerGram,
+    ];
+    final total = calories.fold<double>(0, (sum, value) => sum + value);
+    final estimate = resting;
+    final restingValue = estimate != null && estimate > 0
+        ? estimate.round()
+        : null;
+    final maxValue = math.max(
+      1,
+      math.max(restingValue ?? 0, intake.value ?? 0),
+    );
+    final estimates = meals.any((meal) => meal.fields['estimated'] == true);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('当日能量 · kcal', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 8),
+            for (final (label, value, color) in [
+              ('当日摄入', intake.value, theme.colorScheme.primary),
+              ('静息代谢估算', restingValue, theme.colorScheme.tertiary),
+            ]) ...[
+              Row(
+                children: [
+                  Expanded(child: Text(label)),
+                  Text(value == null ? '—' : valueText(value)),
+                ],
+              ),
+              if (value != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: ExcludeSemantics(
+                    child: LinearProgressIndicator(
+                      value: value / maxValue,
+                      color: color,
+                    ),
+                  ),
+                ),
+            ],
+            if (intake.value == null || intake.partial || estimates)
+              Text(switch (intake.value) {
+                null => '暂无摄入热量记录',
+                _ when intake.partial => '仅合计已填写的餐食热量',
+                _ => '摄入热量含估算值',
+              }, style: theme.textTheme.bodySmall),
+            if (restingValue == null)
+              Text(
+                '静息代谢需要身高、体重、性别和出生日期（18 岁以上）',
+                style: theme.textTheme.bodySmall,
+              ),
+            const Divider(height: 24),
+            Text('当日营养', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 8),
+            if (total > 0) ...[
+              DonutChart(
+                values: calories,
+                center: Text(
+                  '热量占比',
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.titleSmall,
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
+            for (final (index, (label, _)) in mealMacros.values.indexed)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  children: [
+                    Icon(Icons.circle, size: 10, color: donutColor(index)),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text(label)),
+                    Text(
+                      grams[index].value == null
+                          ? '—'
+                          : '${valueText(grams[index].value!)} g',
+                    ),
+                    const SizedBox(width: 12),
+                    Text(
+                      grams[index].value == null
+                          ? '—'
+                          : shareText(calories[index], total),
+                    ),
+                  ],
+                ),
+              ),
+            Text(
+              grams.every((part) => part.value == null)
+                  ? '暂无营养记录'
+                  : grams.any((part) => part.partial)
+                  ? '仅按已记录的营养数据计算，占比可能包含估算值'
+                  : '按碳水、脂肪和蛋白质提供的热量计算，占比可能包含估算值',
+              style: theme.textTheme.bodySmall,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -266,7 +364,7 @@ class _TrendCardState extends State<_TrendCard> {
       orElse: () => points.last,
     );
     final hasData = latest.value != null || latest.partial;
-    final active = selected == null ? latest : points[selected!];
+    final active = selected == null ? points.last : points[selected!];
     final value = active.value;
     final detail = value == null ? '—' : '${valueText(value)} ${widget.unit}';
     final dateStyle = theme.textTheme.labelSmall?.copyWith(
