@@ -370,6 +370,11 @@ class _TrendCardState extends State<_TrendCard> {
     final dateStyle = theme.textTheme.labelSmall?.copyWith(
       color: colors.onSurfaceVariant,
     );
+    late final scale = _ChartScale(points);
+    late final tickHeight = math.max(
+      26.0,
+      MediaQuery.textScalerOf(context).scale(dateStyle?.fontSize ?? 11) * 1.6,
+    );
     return Card(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
@@ -392,34 +397,75 @@ class _TrendCardState extends State<_TrendCard> {
             if (!hasData)
               Text('此区间没有记录', style: dateStyle)
             else ...[
-              Text(
-                '${active.day} · $detail${active.partial ? '（部分）' : ''}'
-                '${active.carried && value != null ? ' · 含沿用值' : ''}',
-                style: theme.textTheme.bodySmall,
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(active.day, style: theme.textTheme.bodySmall),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '$detail${active.partial ? '（部分）' : ''}',
+                      style: theme.textTheme.bodySmall,
+                      textAlign: TextAlign.end,
+                    ),
+                  ),
+                ],
               ),
               Semantics(
                 label: '${widget.label}折线图',
-                child: LayoutBuilder(
-                  builder: (context, box) => GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTapUp: (tap) => setState(() {
-                      selected =
-                          ((tap.localPosition.dx - 14) /
-                                  math.max(1, box.maxWidth - 28) *
-                                  (points.length - 1))
-                              .round()
-                              .clamp(0, points.length - 1);
-                    }),
-                    child: CustomPaint(
-                      size: const Size(double.infinity, 104),
-                      painter: _Chart(
-                        points,
-                        colors.primary,
-                        colors.outlineVariant,
-                        selected,
+                child: Row(
+                  children: [
+                    if (scale.labels.isNotEmpty)
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          for (final tick in scale.labels)
+                            SizedBox(
+                              height: tickHeight,
+                              child: Align(
+                                alignment: Alignment.centerRight,
+                                child: Text(tick, style: dateStyle),
+                              ),
+                            ),
+                        ],
+                      ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: LayoutBuilder(
+                        builder: (context, box) {
+                          return GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTapUp: (tap) => setState(() {
+                              selected =
+                                  ((tap.localPosition.dx - _Chart.insetX) /
+                                          math.max(
+                                            1,
+                                            box.maxWidth - 2 * _Chart.insetX,
+                                          ) *
+                                          (points.length - 1))
+                                      .round()
+                                      .clamp(0, points.length - 1);
+                            }),
+                            child: CustomPaint(
+                              size: Size(
+                                double.infinity,
+                                tickHeight * scale.tickCount,
+                              ),
+                              painter: _Chart(
+                                points,
+                                colors.primary,
+                                colors.outlineVariant,
+                                selected,
+                                scale,
+                                tickHeight,
+                              ),
+                            ),
+                          );
+                        },
                       ),
                     ),
-                  ),
+                  ],
                 ),
               ),
               if (points.length == 1)
@@ -446,37 +492,78 @@ class _TrendCardState extends State<_TrendCard> {
   }
 }
 
+class _ChartScale {
+  factory _ChartScale(List<TrendPoint> points) {
+    final values = points
+        .map((point) => point.value)
+        .whereType<double>()
+        .toList();
+    if (values.isEmpty) return const _ChartScale._(0, 1, []);
+    final low = values.reduce(math.min);
+    final high = values.reduce(math.max);
+    final lower = high - low < 0.0001 ? math.max(0.0, low - 1) : low;
+    final upper = high - low < 0.0001 ? high + 1 : high;
+    final rawStep = (upper - lower) / 4;
+    final exponent = (math.log(rawStep) / math.ln10).floor();
+    final magnitude = math.pow(10, exponent).toDouble();
+    final step =
+        [1, 2, 5, 10].firstWhere((factor) => factor * magnitude >= rawStep) *
+        magnitude;
+    final first = (lower / step).floor();
+    final last = (upper / step).ceil();
+    final precision = (-exponent).clamp(0, 20);
+    String format(int tick) {
+      final label = (tick * step).toStringAsFixed(precision);
+      return precision == 0 ? label : label.replaceFirst(RegExp(r'\.?0+$'), '');
+    }
+
+    return _ChartScale._(first * step, last * step, [
+      for (var tick = last; tick >= first; tick--) format(tick),
+    ]);
+  }
+
+  const _ChartScale._(this.minimum, this.maximum, this.labels);
+  final double minimum;
+  final double maximum;
+  final List<String> labels;
+  int get tickCount => labels.isEmpty ? 4 : labels.length;
+}
+
 class _Chart extends CustomPainter {
-  _Chart(this.points, this.accent, this.grid, this.selected);
+  _Chart(
+    this.points,
+    this.accent,
+    this.grid,
+    this.selected,
+    this.scale,
+    this.lineHeight,
+  );
   final List<TrendPoint> points;
   final Color accent;
   final Color grid;
   final int? selected;
+  final _ChartScale scale;
+  final double lineHeight;
+  static const insetX = 6.0;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final data = points
-        .map((point) => point.value)
-        .whereType<double>()
-        .toList();
-    final low = data.isEmpty ? 0.0 : data.reduce(math.min);
-    final high = data.isEmpty ? 1.0 : data.reduce(math.max);
-    final baseline = high == low ? low - 1 : low;
-    final range = high == low ? 2.0 : high - low;
+    final range = scale.maximum - scale.minimum;
+    final inset = lineHeight / 2;
     final gridPaint = Paint()..color = grid;
     final linePaint = Paint()
       ..color = accent
       ..strokeWidth = 2
       ..strokeCap = StrokeCap.round;
-    for (var i = 0; i <= 4; i++) {
-      final y = 14 + (size.height - 28) * i / 4;
-      canvas.drawLine(Offset(14, y), Offset(size.width - 14, y), gridPaint);
+    for (var i = 0; i < scale.tickCount; i++) {
+      final y = inset + lineHeight * i;
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
     }
     Offset? previous;
     for (var index = 0; index < points.length; index++) {
       final x = points.length == 1
           ? size.width / 2
-          : 14 + (size.width - 28) * index / (points.length - 1);
+          : insetX + (size.width - 2 * insetX) * index / (points.length - 1);
       if (selected == index) {
         canvas.drawLine(
           Offset(x, 0),
@@ -491,7 +578,9 @@ class _Chart extends CustomPainter {
       }
       final point = Offset(
         x,
-        size.height - 14 - (size.height - 28) * (value - baseline) / range,
+        size.height -
+            inset -
+            (size.height - lineHeight) * (value - scale.minimum) / range,
       );
       if (previous != null) canvas.drawLine(previous, point, linePaint);
       canvas.drawCircle(point, selected == index ? 5 : 2.8, linePaint);
@@ -504,5 +593,6 @@ class _Chart extends CustomPainter {
       oldDelegate.points != points ||
       oldDelegate.selected != selected ||
       oldDelegate.accent != accent ||
-      oldDelegate.grid != grid;
+      oldDelegate.grid != grid ||
+      oldDelegate.lineHeight != lineHeight;
 }

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:soxin/chat_project.dart';
+import 'package:soxin/model_usage.dart';
 import 'package:soxin/models.dart';
 import 'package:soxin/records.dart';
 import 'package:soxin/store.dart';
@@ -114,6 +115,20 @@ class FinanceFixture implements ModelProvider {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('converts OpenRouter costs and saved USD summaries to yuan', () {
+    final usage = ModelUsage.read(
+      {'cost': 0.01, 'total_tokens': 42},
+      deepseek: false,
+      openRouter: true,
+      model: 'fixture',
+    );
+    expect(turnCost([usage], retry: false), '本轮开销 · 估算 ￥0.0666 · 42 tokens');
+    expect(
+      displayTurnCost('本次重试开销 · 已知部分 估算 USD <0.000001–0.01 · 42 tokens'),
+      '本次重试开销 · 已知部分 估算 <￥0.000007–￥0.0666 · 42 tokens',
+    );
+  });
+
   test(
     'one DeepSeek turn totals three requests and saves the balance snapshot',
     () async {
@@ -162,7 +177,7 @@ void main() {
       await store.addTurn('billed-turn', conversation, 'Example', '{}');
       await Turns(store, (_) async => api).run('billed-turn');
       final turn = await store.turn('billed-turn');
-      expect(turn['cost'], '本轮开销 · 估算 USD 0.000226–0.000452 · 900 tokens');
+      expect(turn['cost'], '本轮开销 · 估算 ￥0.001506–￥0.003012 · 900 tokens');
       expect(turn['balance'], 'CNY 10.50');
       expect(requests, [
         '/responses',

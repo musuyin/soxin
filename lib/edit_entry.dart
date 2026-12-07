@@ -1,3 +1,5 @@
+import 'package:flutter/cupertino.dart'
+    show CupertinoDatePicker, CupertinoDatePickerMode;
 import 'package:flutter/material.dart';
 
 import 'records.dart';
@@ -53,9 +55,17 @@ class _Editor extends StatefulWidget {
 class _EditorState extends State<_Editor> {
   late DateTime day = widget.day;
   late final fields = {...widget.defaults, ...?widget.existing?.fields};
+  late TimeOfDay bedtime;
+  late TimeOfDay wakeTime;
+  int? bedtimeDayOffset;
   final typed = <String, TextEditingController>{};
   bool saving = false;
   String? error;
+
+  int get inferredBedtimeOffset => bedtime.compareTo(wakeTime) > 0 ? -1 : 0;
+
+  DateTime get bedtimeDay =>
+      shiftDay(day, bedtimeDayOffset ?? inferredBedtimeOffset);
 
   @override
   void dispose() {
@@ -122,13 +132,8 @@ class _EditorState extends State<_Editor> {
           fields['time'] ??=
               '${dayKey(day)}T${TimeOfDay.now().hour.toString().padLeft(2, '0')}:${TimeOfDay.now().minute.toString().padLeft(2, '0')}:00';
         case 'sleep':
-          final start = _sleepTime(input('start'), shiftDay(day, -1));
-          final end = _sleepTime(input('end'), day);
-          fields.addAll({
-            'start': start.toIso8601String(),
-            'end': end.toIso8601String(),
-          });
-          day = end;
+          fields['start'] = _sleepTimestamp('start', bedtimeDay, bedtime);
+          fields['end'] = _sleepTimestamp('end', day, wakeTime);
         case 'body':
           fields['metric'] ??= bodyMetrics.keys.first;
           fields['value'] = num.tryParse(input('value'));
@@ -166,21 +171,97 @@ class _EditorState extends State<_Editor> {
     }
   }
 
-  DateTime _sleepTime(String value, DateTime fallback) {
-    final timeOnly = RegExp(r'^([01]\d|2[0-3]):[0-5]\d$');
-    final normalized = value.replaceFirst(' ', 'T');
-    final time = DateTime.tryParse(
-      timeOnly.hasMatch(value) ? '${dayKey(fallback)}T$value' : normalized,
+  DateTime? _originalSleepTime(String key) {
+    final value = (widget.existing?.fields ?? widget.defaults)[key] as String?;
+    // Read the recorded wall time even when an imported timestamp has an offset.
+    if (value == null) return null;
+    final zone = RegExp(r'(?:[zZ]|[+-]\d{2}(?::?\d{2})?)$').firstMatch(value);
+    return DateTime.tryParse(
+      zone != null && zone.start > 10 ? value.substring(0, zone.start) : value,
     );
-    if (time == null ||
-        !RegExp(r'^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d').hasMatch(
-          timeOnly.hasMatch(value) ? time.toIso8601String() : normalized,
-        )) {
-      throw const FormatException('请输入 HH:mm 或 YYYY-MM-DD HH:mm');
-    }
-    if (!timeOnly.hasMatch(value)) parseDay(normalized.substring(0, 10));
-    return time;
   }
+
+  String _sleepTimestamp(String key, DateTime date, TimeOfDay time) {
+    final original = _originalSleepTime(key);
+    if (original != null &&
+        dayKey(original) == dayKey(date) &&
+        TimeOfDay.fromDateTime(original) == time) {
+      return (widget.existing?.fields ?? widget.defaults)[key] as String;
+    }
+    return DateTime(
+      date.year,
+      date.month,
+      date.day,
+      time.hour,
+      time.minute,
+    ).toIso8601String();
+  }
+
+  int _dayOffset(DateTime from, DateTime to) => DateTime.utc(
+    to.year,
+    to.month,
+    to.day,
+  ).difference(DateTime.utc(from.year, from.month, from.day)).inDays;
+
+  Future<void> _pickSleepTime({required bool start}) async {
+    final current = start ? bedtime : wakeTime;
+    var chosen = current;
+    final label = start ? '入睡时间' : '醒来时间';
+    final result = await showDialog<TimeOfDay>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(label),
+        content: SizedBox(
+          width: 240,
+          height: 168,
+          child: CupertinoDatePicker(
+            mode: CupertinoDatePickerMode.time,
+            use24hFormat: true,
+            initialDateTime: DateTime(2000, 1, 1, current.hour, current.minute),
+            onDateTimeChanged: (value) =>
+                chosen = TimeOfDay.fromDateTime(value),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, chosen),
+            child: const Text('确定'),
+          ),
+        ],
+      ),
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      if (start) {
+        bedtime = result;
+      } else {
+        wakeTime = result;
+      }
+      error = null;
+    });
+  }
+
+  Widget _sleepTimeTile(String label, TimeOfDay time, {required bool start}) =>
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text(label),
+        subtitle: start
+            ? Text(
+                bedtimeDayOffset == null && inferredBedtimeOffset == -1
+                    ? '${dayKey(bedtimeDay)}（前一天）'
+                    : dayKey(bedtimeDay),
+              )
+            : null,
+        trailing: Text(
+          MaterialLocalizations.of(context)
+              .formatTimeOfDay(time, alwaysUse24HourFormat: true),
+        ),
+        onTap: saving ? null : () => _pickSleepTime(start: start),
+      );
 
   Future<void> _delete() async {
     final approved = await showDialog<bool>(
@@ -237,7 +318,9 @@ class _EditorState extends State<_Editor> {
                           setState(() => day = chosen);
                         }
                       },
-                label: Text(dayKey(day)),
+                label: Text(
+                  kind == 'sleep' ? '醒来日期 ${dayKey(day)}' : dayKey(day),
+                ),
               ),
             ),
             if (kind == 'meal') ...[
@@ -256,8 +339,27 @@ class _EditorState extends State<_Editor> {
             ],
             if (kind == 'water') text('ml', '饮水量（mL）', numeric: true),
             if (kind == 'sleep') ...[
-              text('start', '入睡（仅填时间时为前一天）', example: '23:30'),
-              text('end', '醒来（仅填时间时为所选日期）', example: '07:30'),
+              _sleepTimeTile('入睡时间', bedtime, start: true),
+              _sleepTimeTile('醒来时间', wakeTime, start: false),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: saving
+                      ? null
+                      : () async {
+                          final chosen = await pickDay(context, bedtimeDay);
+                          if (chosen == null || !mounted) return;
+                          setState(() {
+                            final offset = _dayOffset(day, chosen);
+                            bedtimeDayOffset = offset == inferredBedtimeOffset
+                                ? null
+                                : offset;
+                            error = null;
+                          });
+                        },
+                  child: const Text('调整入睡日期'),
+                ),
+              ),
             ],
             if (kind == 'body') ...[
               dropdown('metric', '项目', bodyMetrics),
@@ -310,5 +412,19 @@ class _EditorState extends State<_Editor> {
   void initState() {
     super.initState();
     if (widget.kind == 'period') fields['end'] ??= dayKey(day);
+    if (widget.kind == 'sleep') {
+      final start = _originalSleepTime('start');
+      final end = _originalSleepTime('end');
+      bedtime = start == null
+          ? const TimeOfDay(hour: 23, minute: 0)
+          : TimeOfDay.fromDateTime(start);
+      wakeTime = end == null
+          ? const TimeOfDay(hour: 7, minute: 0)
+          : TimeOfDay.fromDateTime(end);
+      if (start != null) {
+        final offset = _dayOffset(day, start);
+        if (offset != inferredBedtimeOffset) bedtimeDayOffset = offset;
+      }
+    }
   }
 }

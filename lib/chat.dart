@@ -9,6 +9,7 @@ import 'package:image_picker/image_picker.dart';
 
 import 'chat_project.dart';
 import 'edit_entry.dart';
+import 'model_usage.dart';
 import 'models.dart';
 import 'project_overview.dart';
 import 'records.dart';
@@ -514,7 +515,7 @@ class _ChatScreenState extends State<ChatScreen> {
             padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
             child: Text(
               [
-                if (row['cost'] case final String cost) cost,
+                if (row['cost'] case final String cost) displayTurnCost(cost),
                 if (row['balance'] case final String balance)
                   '回复后余额 · $balance',
               ].join('\n'),
@@ -670,19 +671,24 @@ class _ChatScreenState extends State<ChatScreen> {
           ],
         ),
       ),
+      if (widget.project == ChatProject.health)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: _overview(),
+        ),
       Expanded(
         child: loading
             ? const Center(child: CircularProgressIndicator())
             : messages.isEmpty
-            ? widget.project == ChatProject.general
-                  ? const Center(child: Text('发消息或照片开始对话'))
-                  : ListView(
+            ? widget.project == ChatProject.finance
+                  ? ListView(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 16,
                         vertical: 8,
                       ),
                       children: [_overview()],
                     )
+                  : const Center(child: Text('发消息或照片开始对话'))
             : ListView.builder(
                 reverse: true,
                 controller: scroll,
@@ -693,7 +699,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 itemCount:
                     messages.length +
                     (hasOlderTurns ? 1 : 0) +
-                    (widget.project == ChatProject.general ? 0 : 1),
+                    (widget.project == ChatProject.finance ? 1 : 0),
                 itemBuilder: (context, index) {
                   if (index < messages.length) {
                     final row = messages[messages.length - 1 - index];

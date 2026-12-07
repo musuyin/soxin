@@ -1,12 +1,14 @@
 import 'dart:async';
 
 import 'package:drift/native.dart';
+import 'package:flutter/cupertino.dart' show CupertinoPicker;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:soxin/backup.dart';
 import 'package:soxin/chat_project.dart';
+import 'package:soxin/edit_entry.dart';
 import 'package:soxin/main.dart';
 import 'package:soxin/models.dart';
 import 'package:soxin/records.dart';
@@ -141,6 +143,72 @@ void main() {
         find.byType(MarkdownBody),
       );
       expect(rendered.map((body) => body.data), contains('## 回复 27'));
+      final overview = find.text('今日健康');
+      final overviewPosition = tester.getTopLeft(overview);
+      final messages = find.ancestor(
+        of: find.text('记录 27'),
+        matching: find.byType(ListView),
+      );
+      await tester.drag(messages, const Offset(0, 1300));
+      await _settle(tester);
+      expect(find.text('记录 27').hitTestable(), findsNothing);
+      expect(tester.getTopLeft(overview), overviewPosition);
+    },
+  );
+  testWidgets(
+    'sleep wheels save overnight and same-day sleep on the wake date',
+    (tester) async {
+      final store = Store(NativeDatabase.memory());
+      addTearDown(store.close);
+      final wakeDay = DateTime(2026, 1, 1);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => editEntry(context, store, 'sleep', wakeDay),
+                child: const Text('Open sleep editor'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      Future<void> open() async {
+        await tester.tap(find.text('Open sleep editor'));
+        await _settle(tester);
+      }
+
+      Future<void> save() async {
+        await tester.tap(find.text('保存'));
+        await _settle(tester);
+        expect(find.text('记录睡眠'), findsNothing);
+      }
+
+      await open();
+      expect(find.text('2025-12-31（前一天）'), findsOneWidget);
+      await save();
+
+      await open();
+      await tester.tap(find.text('入睡时间'));
+      await _settle(tester);
+      final hours = tester
+          .widget<CupertinoPicker>(find.byType(CupertinoPicker).first)
+          .scrollController!;
+      hours.jumpToItem(hours.selectedItem + 3);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确定'));
+      await _settle(tester);
+      expect(find.text('02:00'), findsOneWidget);
+      expect(find.text('2025-12-31（前一天）'), findsNothing);
+      await save();
+
+      final entries = await tester.runAsync(() => store.entries(kind: 'sleep'));
+      expect(entries!.map((entry) => entry.day), ['2026-01-01', '2026-01-01']);
+      expect(
+        entries.map((entry) => entry.fields['start']),
+        unorderedEquals(['2025-12-31T23:00:00.000', '2026-01-01T02:00:00.000']),
+      );
     },
   );
   testWidgets('saves and clears the chat personality in Settings', (
@@ -322,9 +390,12 @@ void main() {
       expect(find.text('身体测量'), findsNothing);
       expect(find.text('燕麦'), findsNothing);
       expect(find.text('热量单位 kcal'), findsOneWidget);
-      expect(find.text('180 kcal'), findsNothing);
+      expect(
+        tester.widget<Text>(find.text('180 kcal')).textAlign,
+        TextAlign.end,
+      );
       expect(find.text('51.3%'), findsOneWidget);
-      expect(find.text('250 mL'), findsOneWidget);
+      expect(find.widgetWithText(InkWell, '250 mL'), findsOneWidget);
       expect(find.byIcon(Icons.add), findsNothing);
       Size tileSize(String label) => tester.getSize(
         find.ancestor(of: find.text(label), matching: find.byType(InkWell)),
@@ -339,6 +410,10 @@ void main() {
         (widget) => widget is Semantics && widget.properties.label == '饮水量折线图',
       );
       expect(charts, findsOneWidget);
+      expect(
+        find.descendant(of: charts, matching: find.text('250')),
+        findsOneWidget,
+      );
       final earlier = dayKey(shiftDay(DateTime.now(), -12));
       expect(find.text(earlier), findsWidgets);
       await tester.ensureVisible(find.text('7 天'));
@@ -368,7 +443,7 @@ void main() {
         expect(await store.entries(kind: 'water'), hasLength(2));
       });
       await _settle(tester);
-      expect(find.text('500 mL'), findsOneWidget);
+      expect(find.widgetWithText(InkWell, '500 mL'), findsOneWidget);
       await tester.tap(find.text('个人'));
       await _settle(tester);
       expect(find.text('基础'), findsOneWidget);
