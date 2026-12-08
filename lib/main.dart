@@ -185,12 +185,10 @@ class _HomeState extends State<_Home> {
 
   Future<void> _settings() async {
     try {
-      final prefs = await widget.store.preferences();
-      if (!mounted) return;
       await Navigator.push(
         context,
         MaterialPageRoute<void>(
-          builder: (_) => SettingsScreen(widget.store, prefs),
+          builder: (_) => SettingsScreen(widget.store),
         ),
       );
       if (mounted) setState(() => refresh++);

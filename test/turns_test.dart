@@ -187,6 +187,86 @@ void main() {
       ]);
     },
   );
+  test(
+    'keeps a truncated billed reply and reports extraction failure separately',
+    () async {
+      final store = Store(NativeDatabase.memory());
+      addTearDown(store.close);
+      final thread = await store.createConversation('Synthetic');
+      await store.addTurn('partial', thread, 'Example', '{}');
+      var calls = 0;
+      final api = ModelApi(
+        const ModelSettings.defaults(),
+        'secret-for-test',
+        client: MockClient((request) async {
+          if (request.method == 'GET') return http.Response('{}', 200);
+          calls++;
+          final body = jsonDecode(request.body);
+          final planner = body['instructions'].startsWith('Plan') as bool;
+          if (body['instructions'].startsWith('Extract')) {
+            return http.Response(
+              'upstream error\nref=abc secret-for-test',
+              502,
+              headers: {'x-request-id': 'sample-id'},
+            );
+          }
+          if (planner) expect(body['reasoning']['effort'], 'none');
+          return http.Response(
+            jsonEncode({
+              'status': planner ? 'completed' : 'incomplete',
+              if (!planner)
+                'incomplete_details': {'reason': 'max_output_tokens'},
+              'output': [
+                {
+                  'type': 'message',
+                  'content': [
+                    {
+                      'type': 'output_text',
+                      'text': planner
+                          ? '{"queries":[]}'
+                          : 'Synthetic partial answer',
+                    },
+                  ],
+                },
+              ],
+            }),
+            200,
+          );
+        }),
+      );
+      final coordinator = Turns(store, (_) async => api);
+      await coordinator.run('partial');
+      await coordinator.run('partial', retry: true);
+      final turn = await store.turn('partial');
+      expect(calls, 3);
+      expect(turn['reply'], 'Synthetic partial answer\n\n（回复已达模型输出上限。）');
+      expect(turn['error'], contains('记录提取失败'));
+      expect(turn['error'], contains('HTTP 502 · 请求 ID sample-id'));
+      expect(turn['error'], contains('upstream error\nref=abc [密钥已隐藏]'));
+      expect(turn['error'], isNot(contains('secret-for-test')));
+    },
+  );
+
+  test('persists malformed provider output with the failing stage', () async {
+    final store = Store(NativeDatabase.memory());
+    addTearDown(store.close);
+    final thread = await store.createConversation('Synthetic');
+    await store.addTurn('malformed', thread, 'Example', '{}');
+    final api = ModelApi(
+      const ModelSettings.defaults(),
+      'test-key',
+      client: MockClient(
+        (_) async => http.Response('invalid response body', 200),
+      ),
+    );
+    await Turns(store, (_) async => api).run('malformed');
+    final turn = await store.turn('malformed');
+    expect(turn['reply'], isNull);
+    expect(turn['error'], contains('记忆检索失败'));
+    expect(turn['error'], contains('deepseek-flash'));
+    expect(turn['error'], contains('HTTP 200'));
+    expect(turn['error'], contains('invalid response body'));
+  });
   test('Health loads fresh daily totals without a retrieval query', () async {
     final store = Store(NativeDatabase.memory());
     addTearDown(store.close);
@@ -291,7 +371,7 @@ void main() {
       ],
     );
     await coordinator.run('meal');
-    expect((await store.turn('meal'))['error'], 'Offline');
+    expect((await store.turn('meal'))['error'], endsWith('失败\nOffline'));
     fixture.offline = false;
     await coordinator.run('meal');
     expect(fixture.models, [
@@ -356,7 +436,7 @@ void main() {
       await store.addTurn('retry', conversation, 'How did I sleep?', '{}');
       fixture.offline = true;
       await coordinator.run('retry');
-      expect((await store.turn('retry'))['error'], 'Offline');
+      expect((await store.turn('retry'))['error'], endsWith('失败\nOffline'));
       const updated = 'Call me Lake.';
       await store.savePreferences({'chat_personality': updated});
       fixture.offline = false;

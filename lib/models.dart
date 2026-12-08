@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -204,6 +203,7 @@ class ModelApi implements MeteredModelProvider {
         'input': turns,
         'store': false,
         'max_output_tokens': 2048,
+        if (json) 'reasoning': {'effort': 'none'},
         if (json)
           'text': {
             'format': {'type': 'json_object'},
@@ -217,6 +217,8 @@ class ModelApi implements MeteredModelProvider {
       body['max_tokens'] = 2048;
     }
     final connection = client ?? http.Client();
+    var responseInfo = '';
+    var responseBody = '';
     var usage = const ModelUsage(null, null, null);
     try {
       final request = _ModelRequest(settings.endpoint, onStage)
@@ -226,23 +228,19 @@ class ModelApi implements MeteredModelProvider {
           'Content-Type': 'application/json; charset=utf-8',
         })
         ..body = jsonEncode(body);
-      final response = await connection
-          .send(request)
-          .timeout(const Duration(seconds: 60));
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw StateError(switch (response.statusCode) {
-          401 || 403 => 'API 授权失败，请检查设置里的密钥',
-          429 => 'API 请求受限，请稍后重试',
-          400 || 404 || 422 => '模型或输入格式不可用（HTTP ${response.statusCode}）',
-          _ => '模型服务暂不可用（HTTP ${response.statusCode}）',
-        });
-      }
-      onStage?.call(ModelRequestStage.accepted);
-      final data = jsonDecode(
-        await response.stream.bytesToString().timeout(
-          const Duration(seconds: 60),
-        ),
-      );
+      const timeout = Duration(minutes: 5);
+      final response = await connection.send(request).timeout(timeout);
+      final success = response.statusCode >= 200 && response.statusCode < 300;
+      final requestId = response.headers['x-request-id'];
+      responseInfo =
+          'HTTP ${response.statusCode}'
+          "${requestId == null ? '' : ' · 请求 ID $requestId'}";
+      if (success) onStage?.call(ModelRequestStage.accepted);
+      responseBody = await utf8.decoder
+          .bind(response.stream.timeout(timeout))
+          .join();
+      if (!success) throw StateError('服务端拒绝了请求');
+      final data = jsonDecode(responseBody);
       if (data is Map && onUsage != null) {
         usage = ModelUsage.read(
           data['usage'],
@@ -252,8 +250,14 @@ class ModelApi implements MeteredModelProvider {
         );
       }
       final String result;
+      var truncated = false;
       if (responses) {
-        if (data['status'] != null && data['status'] != 'completed') {
+        truncated =
+            data['status'] == 'incomplete' &&
+            data['incomplete_details']?['reason'] == 'max_output_tokens';
+        if ((json || !truncated) &&
+            data['status'] != null &&
+            data['status'] != 'completed') {
           throw StateError('模型响应未完成');
         }
         result = [
@@ -263,22 +267,23 @@ class ModelApi implements MeteredModelProvider {
                 if (part['type'] == 'output_text') part['text'],
         ].join('\n');
       } else {
-        result = data['choices'][0]['message']['content'] as String;
+        final choice = data['choices'][0];
+        truncated = choice['finish_reason'] == 'length';
+        if (json && truncated) throw StateError('结构化响应超出输出上限');
+        result = choice['message']['content'] as String;
       }
       if (result.trim().isEmpty) throw StateError('模型未返回内容');
-      return result.trim();
-    } on TimeoutException {
-      throw StateError('模型请求超时，可以重试');
-    } on SocketException {
-      throw StateError('无法连接模型服务，可以重试');
-    } on http.ClientException {
-      throw StateError('无法连接模型服务，可以重试');
-    } on FormatException {
-      throw StateError('模型返回了无法读取的响应');
-    } on TypeError {
-      throw StateError('模型返回了无法读取的响应');
-    } on RangeError {
-      throw StateError('模型返回了无法读取的响应');
+      return truncated ? '${result.trim()}\n\n（回复已达模型输出上限。）' : result.trim();
+    } on Object catch (error) {
+      final details = [
+        '$model · ${settings.endpoint}',
+        if (responseInfo.isNotEmpty) responseInfo,
+        error.toString(),
+        if (responseBody.isNotEmpty) responseBody,
+      ].join('\n');
+      throw StateError(
+        key.isEmpty ? details : details.replaceAll(key, '[密钥已隐藏]'),
+      );
     } finally {
       if (client == null) connection.close();
       onUsage?.call(usage);

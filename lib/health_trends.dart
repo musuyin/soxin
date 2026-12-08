@@ -12,11 +12,6 @@ const _metrics = {
   'sleep': ('睡眠时长', '小时'),
   'weight': ('体重', 'kg'),
   'bmi': ('BMI', 'kg/m²'),
-  'chest': ('胸围', 'cm'),
-  'waist': ('腰围', 'cm'),
-  'hips': ('臀围', 'cm'),
-  'arm': ('上臂围', 'cm'),
-  'thigh': ('大腿围', 'cm'),
 };
 
 enum _Range {
@@ -138,6 +133,15 @@ class _HealthTrendsState extends State<HealthTrends>
                 if (row.kind == 'body' && row.fields['metric'] == metric) row,
             ];
             final heights = bodyRows('height');
+            final metrics = {
+              ..._metrics,
+              for (final option in allBodyMetrics.entries)
+                if (option.key != 'height' &&
+                    option.key != 'weight' &&
+                    (!legacyBodyMetrics.containsKey(option.key) ||
+                        bodyRows(option.key).isNotEmpty))
+                  option.key: (option.value, 'cm'),
+            };
             final height = trendPoints(
               heights,
               'height',
@@ -195,13 +199,13 @@ class _HealthTrendsState extends State<HealthTrends>
                   ),
                 ),
                 for (final MapEntry(key: metric, value: (label, unit))
-                    in _metrics.entries)
+                    in metrics.entries)
                   _TrendCard(
                     key: ValueKey((metric, start, end)),
                     label: label,
                     unit: unit,
                     points: trendPoints(entries, metric, widget.end, days),
-                    onOpenRecords: bodyMetrics.containsKey(metric)
+                    onOpenRecords: allBodyMetrics.containsKey(metric)
                         ? () => widget.onBodyRecords(metric, bodyRows(metric))
                         : null,
                   ),

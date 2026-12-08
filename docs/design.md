@@ -14,6 +14,8 @@ Health charts share a range ending on the selected diary date. Choose 7 days, 30
 
 Finance totals integer minor units by month, currency, direction, and category. The Data tab shows read-only monthly income and expense donuts with the amount and share of each category. Category details retain the underlying entries. In-app finance changes go through confirmed model proposals. CSV restore and legacy import remain available. A legacy monthly total is allocated across its itemized amounts and an uncategorized remainder. If the itemized sum exceeds the total, the total stays uncategorized and the source breakdown remains attached for inspection.
 
+Shoulder width and left and right upper arm, thigh, and calf circumferences are separate centimetre measurements with independent trends. Historical arm and thigh values retain their original metric IDs and display without a side. Owners can assign a side when editing a historical record if they know it. CSV restore accepts both historical and new measurement IDs.
+
 ## Chat
 
 Chat opens in General on a fresh installation and remembers the owner's active project. General, Health, and Finance each have separate conversation histories. Each project opens at its latest messages. Older messages load on demand. Health keeps today's meal count, recorded calories, water, sleep, and exercise pinned above its scrollable messages. Finance charts income in green and expenses in red for the current month and the five preceding months. The chart shows month-to-date amounts for the current month, gaps for months without records, and one currency at a time. Project overviews read local data offline.
@@ -29,6 +31,8 @@ Chat sends bounded recent conversation history and scoped record results selecte
 In-flight Android requests use a foreground data transfer service. iOS asks the system for limited background execution to finish an in-flight request. After saving the reply, SoXin posts a local notification when the user grants notification permission. The notification uses a fixed message to keep the conversation private. When the operating system stops the app or transport fails, unfinished messages can be retried from their saved state.
 
 DeepSeek uses the Responses API. The compatible provider uses Chat Completions. Both work through the same replaceable provider interface. Keys are stored against the HTTPS endpoint in secure platform storage. The chat and memory model IDs are selected separately. Failed sends remain in history until the owner retries. A retry uses the stored configuration unless the owner chooses the current model.
+
+Chat keeps visible reply text when the provider reaches its output limit and marks the reply as truncated. Structured memory results must be complete. DeepSeek memory requests disable thinking to reserve the output budget for JSON. Failed requests show selectable diagnostics with the stage, model, available HTTP status, request ID, and response body. Extraction errors appear alongside the saved reply and stay out of subsequent model history.
 
 Each send or retry aggregates its retrieval, reply, and extraction usage. SoXin displays cost estimates with the ￥ symbol. DeepSeek uses the published off-peak and peak yuan rates. OpenRouter's reported costs and stored USD summaries use a fixed offline conversion of 6.66 yuan per US dollar. Other compatible endpoints can supply token counts. Missing cost or usage produces an explicit unknown or partial total. A successful DeepSeek turn also attempts a balance lookup with the same key and stores the snapshot with the reply. Balance snapshots stay on the device during CSV backup.
 
@@ -46,7 +50,7 @@ A read-only legacy exporter converts SQLite, the active legacy CSV generation, o
 
 ## Android updates
 
-Settings opens from the upper-right gear. Its Android update page checks the public SoXin GitHub release list on demand and includes published previews. Releases use numeric `vX.Y.Z` tags and assets named `SoXin-vX.Y.Z-android-ABI.apk`. Choose a newer version with an uploaded asset for a supported device ABI and a GitHub SHA-256 digest. The check sends no local records or API keys.
+Settings opens from the upper-right gear. Its home screen groups labeled icon buttons for conversation and model settings, data and privacy controls, and Android app updates. Each button opens a dedicated page. Its Android update page checks the public SoXin GitHub release list on demand and includes published previews. Releases use numeric `vX.Y.Z` tags and assets named `SoXin-vX.Y.Z-android-ABI.apk`. Choose a newer version with an uploaded asset for a supported device ABI and a GitHub SHA-256 digest. The check sends no local records or API keys.
 
 The app downloads the APK to its private cache over HTTPS and verifies its size and digest. Before sharing it with the Android installer, verify the application ID, release version name, increasing version code, and signing certificate. The user grants install permission where required and confirms installation in Android. iOS distribution remains independent of the APK workflow.
 

@@ -14,16 +14,162 @@ import 'records.dart';
 import 'store.dart';
 import 'update_screen.dart';
 
-class SettingsScreen extends StatefulWidget {
-  const SettingsScreen(this.store, this.initial, {super.key});
-  final Store store;
-  final Map<String, String> initial;
+enum _Section {
+  models('模型与 API', Icons.tune_rounded, Color(0xff48846f)),
+  personality('对话人格', Icons.chat_bubble_outline_rounded, Color(0xff96739b)),
+  refresh('会话刷新', Icons.history_rounded, Color(0xff4a83a0)),
+  personal('个人设置', Icons.person_outline_rounded, Color(0xffb07461)),
+  permissions('读取权限', Icons.shield_outlined, Color(0xff648367)),
+  backup('备份与恢复', Icons.backup_outlined, Color(0xff947947)),
+  update('应用更新', Icons.system_update_outlined, Color(0xff707da2));
 
-  @override
-  State<SettingsScreen> createState() => _SettingsScreenState();
+  const _Section(this.label, this.icon, this.color);
+  final String label;
+  final IconData icon;
+  final Color color;
 }
 
-class _SettingsScreenState extends State<SettingsScreen> {
+class SettingsScreen extends StatelessWidget {
+  const SettingsScreen(this.store, {super.key});
+  final Store store;
+
+  Future<void> _open(BuildContext context, _Section section) async {
+    if (section == _Section.update) {
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(builder: (_) => const UpdateScreen()),
+      );
+      return;
+    }
+    try {
+      final prefs = await store.preferences();
+      if (!context.mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => _SettingsDetail(store, prefs, section),
+        ),
+      );
+    } on Object catch (error) {
+      if (context.mounted) showError(context, error);
+    }
+  }
+
+  Widget _group(BuildContext context, String title, List<_Section> sections) {
+    final theme = Theme.of(context);
+    return Material(
+      color: theme.colorScheme.surface,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Semantics(
+              header: true,
+              child: Text(title, style: theme.textTheme.titleMedium),
+            ),
+            const SizedBox(height: 12),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final minWidth = MediaQuery.textScalerOf(context).scale(86);
+                final columns = (constraints.maxWidth / minWidth).floor().clamp(
+                  1,
+                  3,
+                );
+                return Wrap(
+                  runSpacing: 10,
+                  children: [
+                    for (final section in sections)
+                      SizedBox(
+                        width: constraints.maxWidth / columns,
+                        child: Semantics(
+                          button: true,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(12),
+                            onTap: () => _open(context, section),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 10,
+                                horizontal: 4,
+                              ),
+                              child: Column(
+                                children: [
+                                  CircleAvatar(
+                                    radius: 25,
+                                    backgroundColor: section.color,
+                                    child: Icon(
+                                      section.icon,
+                                      size: 25,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 9),
+                                  Text(
+                                    section.label,
+                                    style: theme.textTheme.bodyMedium,
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
+    appBar: AppBar(title: const Text('设置')),
+    body: SafeArea(
+      top: false,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 680),
+          child: ListView(
+            children: [
+              _group(context, '对话与模型', [
+                _Section.models,
+                _Section.personality,
+                _Section.refresh,
+              ]),
+              const SizedBox(height: 8),
+              _group(context, '数据与隐私', [
+                _Section.personal,
+                _Section.permissions,
+                _Section.backup,
+              ]),
+              if (Platform.isAndroid) ...[
+                const SizedBox(height: 8),
+                _group(context, '应用', [_Section.update]),
+              ],
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _SettingsDetail extends StatefulWidget {
+  const _SettingsDetail(this.store, this.initial, this.section);
+  final Store store;
+  final Map<String, String> initial;
+  final _Section section;
+
+  @override
+  State<_SettingsDetail> createState() => _SettingsDetailState();
+}
+
+class _SettingsDetailState extends State<_SettingsDetail> {
   late final prefs = {...widget.initial};
   late final original = ModelSettings.fromMap(prefs);
   late ApiKind provider = original.kind;
@@ -180,11 +326,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return '已导入 $added 项，跳过 ${rows.length - added} 项';
   }
 
-  Widget _heading(String name) => Padding(
-    padding: const EdgeInsets.only(top: 22, bottom: 10),
-    child: Text(name, style: Theme.of(context).textTheme.titleLarge),
-  );
-
   Widget _options(
     String label,
     String key,
@@ -214,244 +355,252 @@ class _SettingsScreenState extends State<SettingsScreen> {
             : (value) => perform(() => _savePreference(key, value.toString())),
       );
 
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('设置')),
-    body: ListView(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 30),
+  List<Widget> _refreshFields() => [
+    for (final project in ChatProject.values)
+      Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: _options(project.label, SessionRefresh.key(project), {
+          for (final choice in SessionRefresh.values) choice.name: choice.label,
+        }, fallback: SessionRefresh.setting(project, prefs).name),
+      ),
+  ];
+
+  List<Widget> _personalityFields() => [
+    TextField(
+      controller: personality,
+      enabled: !busy,
+      minLines: 3,
+      maxLines: 6,
+      maxLength: 4000,
+      decoration: const InputDecoration(
+        labelText: '人格描述',
+        hintText: '例如：称呼我为小林，语气温和，回答简洁。',
+        alignLabelWithHint: true,
+      ),
+    ),
+    const Text('保存后会随对话发送给模型。清空并保存可恢复默认风格。'),
+    const SizedBox(height: 8),
+    Align(
+      alignment: Alignment.centerLeft,
+      child: FilledButton(
+        onPressed: busy
+            ? null
+            : () {
+                FocusScope.of(context).unfocus();
+                perform(() async {
+                  await _savePreference(
+                    'chat_personality',
+                    personality.text.trim(),
+                  );
+                  return '人格已保存';
+                });
+              },
+        child: const Text('保存人格'),
+      ),
+    ),
+  ];
+
+  List<Widget> _personalFields() => [
+    _options('性别', 'sex', const {
+      'unspecified': '未设置',
+      'female': '女',
+      'male': '男',
+      'other': '其他',
+    }),
+    ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: const Text('出生日期'),
+      subtitle: Text(
+        prefs['birth_date']?.isNotEmpty == true
+            ? prefs['birth_date']!
+            : '用于每日静息代谢估算',
+      ),
+      onTap: busy
+          ? null
+          : () => perform(() async {
+              final selected = await showDatePicker(
+                context: context,
+                initialDate:
+                    DateTime.tryParse(prefs['birth_date'] ?? '') ??
+                    DateTime(2000, 1, 1),
+                firstDate: DateTime(1900),
+                lastDate: DateTime.now(),
+              );
+              return selected == null
+                  ? null
+                  : _savePreference('birth_date', dayKey(selected));
+            }),
+      trailing: prefs['birth_date']?.isNotEmpty == true
+          ? IconButton(
+              tooltip: '清除出生日期',
+              onPressed: busy
+                  ? null
+                  : () => perform(() => _savePreference('birth_date', '')),
+              icon: const Icon(Icons.clear),
+            )
+          : null,
+    ),
+    const SizedBox(height: 12),
+    _options('经期入口', 'period_visibility', const {
+      'default': '按性别设置',
+      'show': '显示',
+      'hide': '隐藏',
+    }),
+  ];
+
+  List<Widget> _modelsFields() => [
+    DropdownButtonFormField<ApiKind>(
+      initialValue: provider,
+      decoration: const InputDecoration(labelText: '提供商'),
+      items: const [
+        DropdownMenuItem(value: ApiKind.deepseek, child: Text('DeepSeek')),
+        DropdownMenuItem(value: ApiKind.compatible, child: Text('OpenAI 兼容接口')),
+      ],
+      onChanged: busy
+          ? null
+          : (value) => setState(() {
+              provider = value!;
+              keyInput.clear();
+              if (provider == ApiKind.deepseek) {
+                if (chat.text.isEmpty) chat.text = 'deepseek-flash';
+                if (memory.text.isEmpty) memory.text = 'deepseek-flash';
+              }
+            }),
+    ),
+    if (provider == ApiKind.compatible) ...[
+      const SizedBox(height: 12),
+      TextField(
+        controller: address,
+        decoration: const InputDecoration(
+          labelText: 'API 地址',
+          hintText: 'https://example.com/v1',
+        ),
+        keyboardType: TextInputType.url,
+      ),
+    ],
+    const SizedBox(height: 12),
+    TextField(
+      controller: keyInput,
+      obscureText: true,
+      enableSuggestions: false,
+      autocorrect: false,
+      decoration: const InputDecoration(
+        labelText: 'API 密钥',
+        hintText: '留空保留该地址的密钥',
+      ),
+    ),
+    const SizedBox(height: 12),
+    TextField(
+      controller: chat,
+      decoration: const InputDecoration(labelText: '对话模型 ID'),
+    ),
+    const SizedBox(height: 12),
+    TextField(
+      controller: memory,
+      decoration: const InputDecoration(labelText: '记忆模型 ID'),
+    ),
+    SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      title: const Text('图片输入'),
+      value: images,
+      onChanged: busy ? null : (value) => setState(() => images = value),
+    ),
+    Wrap(
+      spacing: 8,
+      runSpacing: 6,
       children: [
-        if (Platform.isAndroid)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.system_update_outlined),
-            title: const Text('应用更新'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: busy
-                ? null
-                : () => Navigator.push<void>(
-                    context,
-                    MaterialPageRoute(builder: (_) => const UpdateScreen()),
-                  ),
-          ),
-        _heading('会话刷新'),
-        for (final project in ChatProject.values)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: _options(project.label, SessionRefresh.key(project), {
-              for (final choice in SessionRefresh.values)
-                choice.name: choice.label,
-            }, fallback: SessionRefresh.setting(project, prefs).name),
-          ),
-        _heading('对话人格'),
-        TextField(
-          controller: personality,
-          enabled: !busy,
-          minLines: 3,
-          maxLines: 6,
-          maxLength: 4000,
-          decoration: const InputDecoration(
-            labelText: '人格描述',
-            hintText: '例如：称呼我为小林，语气温和，回答简洁。',
-            alignLabelWithHint: true,
-          ),
+        FilledButton(
+          onPressed: busy ? null : () => perform(_save),
+          child: const Text('保存模型设置'),
         ),
-        const Text('保存后会随对话发送给模型。清空并保存可恢复默认风格。'),
-        const SizedBox(height: 8),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: FilledButton(
-            onPressed: busy
-                ? null
-                : () {
-                    FocusScope.of(context).unfocus();
-                    perform(() async {
-                      await _savePreference(
-                        'chat_personality',
-                        personality.text.trim(),
-                      );
-                      return '人格已保存';
-                    });
-                  },
-            child: const Text('保存人格'),
-          ),
-        ),
-        _heading('个人设置'),
-        _options('性别', 'sex', const {
-          'unspecified': '未设置',
-          'female': '女',
-          'male': '男',
-          'other': '其他',
-        }),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('出生日期'),
-          subtitle: Text(
-            prefs['birth_date']?.isNotEmpty == true
-                ? prefs['birth_date']!
-                : '用于每日静息代谢估算',
-          ),
-          onTap: busy
+        OutlinedButton(
+          onPressed: busy
               ? null
               : () => perform(() async {
-                  final selected = await showDatePicker(
-                    context: context,
-                    initialDate:
-                        DateTime.tryParse(prefs['birth_date'] ?? '') ??
-                        DateTime(2000, 1, 1),
-                    firstDate: DateTime(1900),
-                    lastDate: DateTime.now(),
-                  );
-                  return selected == null
-                      ? null
-                      : _savePreference('birth_date', dayKey(selected));
-                }),
-          trailing: prefs['birth_date']?.isNotEmpty == true
-              ? IconButton(
-                  tooltip: '清除出生日期',
-                  onPressed: busy
-                      ? null
-                      : () => perform(() => _savePreference('birth_date', '')),
-                  icon: const Icon(Icons.clear),
-                )
-              : null,
-        ),
-        const SizedBox(height: 12),
-        _options('经期入口', 'period_visibility', const {
-          'default': '按性别设置',
-          'show': '显示',
-          'hide': '隐藏',
-        }),
-        _heading('模型与 API'),
-        DropdownButtonFormField<ApiKind>(
-          initialValue: provider,
-          decoration: const InputDecoration(labelText: '提供商'),
-          items: const [
-            DropdownMenuItem(value: ApiKind.deepseek, child: Text('DeepSeek')),
-            DropdownMenuItem(
-              value: ApiKind.compatible,
-              child: Text('OpenAI 兼容接口'),
-            ),
-          ],
-          onChanged: busy
-              ? null
-              : (value) => setState(() {
-                  provider = value!;
-                  keyInput.clear();
-                  if (provider == ApiKind.deepseek) {
-                    if (chat.text.isEmpty) chat.text = 'deepseek-flash';
-                    if (memory.text.isEmpty) memory.text = 'deepseek-flash';
+                  final value = config;
+                  value.validate();
+                  final key = keyInput.text.trim().isEmpty
+                      ? await const ApiKeys().read(value)
+                      : keyInput.text.trim();
+                  if (key == null || key.isEmpty) {
+                    throw StateError('请填写 API 密钥');
                   }
+                  await ModelApi(value, key).complete(
+                    value.chatModel,
+                    'Respond in one word.',
+                    [(role: 'user', text: 'Say OK.', images: const [])],
+                  );
+                  return '对话模型连接成功';
                 }),
+          child: const Text('测试连接'),
         ),
-        if (provider == ApiKind.compatible) ...[
-          const SizedBox(height: 12),
-          TextField(
-            controller: address,
-            decoration: const InputDecoration(
-              labelText: 'API 地址',
-              hintText: 'https://example.com/v1',
-            ),
-            keyboardType: TextInputType.url,
-          ),
-        ],
-        const SizedBox(height: 12),
-        TextField(
-          controller: keyInput,
-          obscureText: true,
-          enableSuggestions: false,
-          autocorrect: false,
-          decoration: const InputDecoration(
-            labelText: 'API 密钥',
-            hintText: '留空保留该地址的密钥',
-          ),
+        TextButton(
+          onPressed: busy
+              ? null
+              : () => perform(() async {
+                  await const ApiKeys().delete(config);
+                  if (mounted) keyInput.clear();
+                  return '已清除该地址的 API 密钥';
+                }),
+          child: const Text('清除密钥'),
         ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: chat,
-          decoration: const InputDecoration(labelText: '对话模型 ID'),
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: memory,
-          decoration: const InputDecoration(labelText: '记忆模型 ID'),
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('图片输入'),
-          value: images,
-          onChanged: busy ? null : (value) => setState(() => images = value),
-        ),
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          children: [
-            FilledButton(
-              onPressed: busy ? null : () => perform(_save),
-              child: const Text('保存模型设置'),
-            ),
-            OutlinedButton(
-              onPressed: busy
-                  ? null
-                  : () => perform(() async {
-                      final value = config;
-                      value.validate();
-                      final key = keyInput.text.trim().isEmpty
-                          ? await const ApiKeys().read(value)
-                          : keyInput.text.trim();
-                      if (key == null || key.isEmpty) {
-                        throw StateError('请填写 API 密钥');
-                      }
-                      await ModelApi(value, key).complete(
-                        value.chatModel,
-                        'Respond in one word.',
-                        [(role: 'user', text: 'Say OK.', images: const [])],
-                      );
-                      return '对话模型连接成功';
-                    }),
-              child: const Text('测试连接'),
-            ),
-            TextButton(
-              onPressed: busy
-                  ? null
-                  : () => perform(() async {
-                      await const ApiKeys().delete(config);
-                      if (mounted) keyInput.clear();
-                      return '已清除该地址的 API 密钥';
-                    }),
-              child: const Text('清除密钥'),
-            ),
-          ],
-        ),
-        _heading('对话可读取的本地数据'),
-        const Text('提问时，相关记录会发送给配置的模型服务。'),
-        _permission('健康记录', 'read_health', enabled: true),
-        _permission('个人资料与活动', 'read_profile', enabled: true),
-        _permission('财务', 'read_finance'),
-        _permission('经期', 'read_period'),
-        _heading('备份与恢复'),
-        const Text('CSV 包含记录、对话和照片。请将文件保存在你信任的位置。'),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 10,
-          children: [
-            OutlinedButton.icon(
-              onPressed: busy ? null : () => perform(_export),
-              icon: const Icon(Icons.ios_share),
-              label: const Text('导出 CSV'),
-            ),
-            OutlinedButton.icon(
-              onPressed: busy ? null : () => perform(_import),
-              icon: const Icon(Icons.file_open_outlined),
-              label: const Text('导入 CSV'),
-            ),
-          ],
-        ),
-        if (busy)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 14),
-            child: LinearProgressIndicator(),
-          ),
       ],
+    ),
+  ];
+
+  List<Widget> _permissionsFields() => [
+    const Text('提问时，相关记录会发送给配置的模型服务。'),
+    _permission('健康记录', 'read_health', enabled: true),
+    _permission('个人资料与活动', 'read_profile', enabled: true),
+    _permission('财务', 'read_finance'),
+    _permission('经期', 'read_period'),
+  ];
+
+  List<Widget> _backupFields() => [
+    const Text('CSV 包含记录、对话和照片。请将文件保存在你信任的位置。'),
+    const SizedBox(height: 10),
+    Wrap(
+      spacing: 10,
+      children: [
+        OutlinedButton.icon(
+          onPressed: busy ? null : () => perform(_export),
+          icon: const Icon(Icons.ios_share),
+          label: const Text('导出 CSV'),
+        ),
+        OutlinedButton.icon(
+          onPressed: busy ? null : () => perform(_import),
+          icon: const Icon(Icons.file_open_outlined),
+          label: const Text('导入 CSV'),
+        ),
+      ],
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(widget.section.label)),
+    body: SafeArea(
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 30),
+        children: [
+          ...switch (widget.section) {
+            _Section.refresh => _refreshFields(),
+            _Section.personality => _personalityFields(),
+            _Section.personal => _personalFields(),
+            _Section.models => _modelsFields(),
+            _Section.permissions => _permissionsFields(),
+            _Section.backup => _backupFields(),
+            _Section.update => throw StateError(
+              'Updates have a dedicated screen',
+            ),
+          },
+          if (busy)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 14),
+              child: LinearProgressIndicator(),
+            ),
+        ],
+      ),
     ),
   );
 }

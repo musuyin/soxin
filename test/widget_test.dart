@@ -211,6 +211,42 @@ void main() {
       );
     },
   );
+  testWidgets(
+    'settings groups open their own controls and return to the grid',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 720);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final store = Store(NativeDatabase.memory());
+      addTearDown(store.close);
+      await tester.pumpWidget(SoXin(store));
+      await _settle(tester);
+      await tester.tap(find.byTooltip('设置'));
+      await _settle(tester);
+      final firstRow = ['模型与 API', '对话人格', '会话刷新'];
+      expect(
+        firstRow.map((label) => tester.getTopLeft(find.text(label)).dy).toSet(),
+        hasLength(1),
+      );
+      for (final entry in {
+        '模型与 API': '测试连接',
+        '会话刷新': 'Health',
+        '个人设置': '出生日期',
+        '读取权限': '个人资料与活动',
+        '备份与恢复': '导入 CSV',
+      }.entries) {
+        await tester.tap(find.text(entry.key));
+        await _settle(tester);
+        expect(find.text(entry.value), findsOneWidget);
+        expect(find.text('数据与隐私'), findsNothing);
+        await tester.binding.handlePopRoute();
+        await _settle(tester);
+        expect(find.text('数据与隐私'), findsOneWidget);
+      }
+    },
+  );
+
   testWidgets('saves and clears the chat personality in Settings', (
     tester,
   ) async {
@@ -227,6 +263,9 @@ void main() {
     final save = find.widgetWithText(FilledButton, '保存人格');
     await tester.tap(find.byTooltip('设置'));
     await _settle(tester);
+    expect(field, findsNothing);
+    await tester.tap(find.text('对话人格'));
+    await _settle(tester);
     const description = '请称呼我为小林。\n用简短的句子回答。';
     await tester.ensureVisible(field);
     await tester.enterText(field, description);
@@ -237,7 +276,8 @@ void main() {
     await tester.binding.handlePopRoute();
     await _settle(tester);
 
-    await tester.tap(find.byTooltip('设置'));
+    expect(find.text('数据与隐私'), findsOneWidget);
+    await tester.tap(find.text('对话人格'));
     await _settle(tester);
     await tester.ensureVisible(field);
     expect(tester.widget<TextField>(field).controller!.text, description);

@@ -362,7 +362,12 @@ class _EditorState extends State<_Editor> {
               ),
             ],
             if (kind == 'body') ...[
-              dropdown('metric', '项目', bodyMetrics),
+              dropdown('metric', '项目', {
+                ...bodyMetrics,
+                for (final option in legacyBodyMetrics.entries)
+                  if (widget.existing?.fields['metric'] == option.key)
+                    option.key: option.value,
+              }),
               text(
                 'value',
                 fields['metric'] == 'weight' ? '测量值（kg）' : '测量值（cm）',

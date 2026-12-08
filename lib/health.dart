@@ -165,13 +165,14 @@ class _HealthScreenState extends State<HealthScreen> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(label, style: Theme.of(sheet).textTheme.titleLarge),
-                    TextButton(
-                      onPressed: () {
-                        Navigator.pop(sheet);
-                        _edit(kind, defaults: defaults);
-                      },
-                      child: const Text('新增记录'),
-                    ),
+                    if (!legacyBodyMetrics.containsKey(defaults['metric']))
+                      TextButton(
+                        onPressed: () {
+                          Navigator.pop(sheet);
+                          _edit(kind, defaults: defaults);
+                        },
+                        child: const Text('新增记录'),
+                      ),
                   ],
                 ),
               ),
@@ -339,7 +340,7 @@ class _HealthScreenState extends State<HealthScreen> {
             end: day,
             refresh: (widget.refresh, edits),
             onBodyRecords: (metric, rows) => _openRecords(
-              bodyMetrics[metric]!,
+              allBodyMetrics[metric]!,
               'body',
               rows,
               defaults: {'metric': metric},

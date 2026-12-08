@@ -12,6 +12,43 @@ import 'package:soxin/turn_photo.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  test('body measurements keep their side and survive CSV restore', () async {
+    final source = Store(NativeDatabase.memory());
+    final restored = Store(NativeDatabase.memory());
+    addTearDown(source.close);
+    addTearDown(restored.close);
+    final day = DateTime(2026, 3, 2);
+    const measurements = {
+      'shoulder_width': 44,
+      'left_arm': 28,
+      'right_arm': 29,
+      'left_thigh': 53,
+      'right_thigh': 54,
+      'left_calf': 35,
+      'right_calf': 36,
+      'arm': 30,
+      'thigh': 55,
+    };
+    for (final measurement in measurements.entries) {
+      await source.saveEntry(
+        Entry(measurement.key, 'body', dayKey(day), {
+          'metric': measurement.key,
+          'value': measurement.value,
+        }),
+      );
+    }
+    await restored.importCsv(parseBackup(await source.exportCsv()));
+    final rows = await restored.entries(kind: 'body');
+    expect(rows, hasLength(measurements.length));
+    for (final measurement in measurements.entries) {
+      expect(
+        trendPoints(rows, measurement.key, day, 1).single.value,
+        measurement.value,
+      );
+    }
+    expect(rows.singleWhere((row) => row.id == 'thigh').title, contains('未分侧'));
+  });
+
   test('retry history ends at the requested turn in a long thread', () async {
     final store = Store(NativeDatabase.memory());
     addTearDown(store.close);

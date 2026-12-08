@@ -382,10 +382,12 @@ class Store extends GeneratedDatabase {
     String reply,
     List<Entry> proposals, {
     String? cost,
+    String? warning,
   }) => customStatement(
-    'UPDATE turns SET reply = ?, error = NULL, proposals = ?, cost = ? WHERE id = ? AND reply IS NULL',
+    'UPDATE turns SET reply = ?, error = ?, proposals = ?, cost = ? WHERE id = ? AND reply IS NULL',
     [
       reply,
+      warning,
       jsonEncode(proposals.map((entry) => entry.toJson()).toList()),
       cost,
       id,

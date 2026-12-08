@@ -9,12 +9,20 @@ const meals = {
 const bodyMetrics = {
   'height': '身高',
   'weight': '体重',
+  'shoulder_width': '肩宽',
   'chest': '胸围',
   'waist': '腰围',
   'hips': '臀围',
-  'arm': '上臂围',
-  'thigh': '大腿围',
+  'left_arm': '左上臂围',
+  'right_arm': '右上臂围',
+  'left_thigh': '左大腿围',
+  'right_thigh': '右大腿围',
+  'left_calf': '左小腿围',
+  'right_calf': '右小腿围',
 };
+
+const legacyBodyMetrics = {'arm': '上臂围（未分侧）', 'thigh': '大腿围（未分侧）'};
+const allBodyMetrics = {...bodyMetrics, ...legacyBodyMetrics};
 
 const mealMacros = {
   'carbs_g': ('碳水', 4),
@@ -217,7 +225,7 @@ class Entry {
         parseDay(startValue.substring(0, 10));
         data.addAll({'start': startValue, 'end': endValue});
       case 'body':
-        data['metric'] = choice('metric', bodyMetrics.keys);
+        data['metric'] = choice('metric', allBodyMetrics.keys);
         data['value'] = number('value', minimum: 0.1, maximum: 1000);
       case 'period':
         final end = label('end');
@@ -287,7 +295,7 @@ class Entry {
     'sleep' => '${valueText(sleepHours)} 小时',
     'period' => '$day 至 ${fields['end']}',
     'body' =>
-      '${bodyMetrics[fields['metric']]} · ${valueText(fields['value'])} ${fields['metric'] == 'weight' ? 'kg' : 'cm'}',
+      '${allBodyMetrics[fields['metric']]} · ${valueText(fields['value'])} ${fields['metric'] == 'weight' ? 'kg' : 'cm'}',
     'finance' =>
       '${fields['direction'] == 'income' ? '收入' : '支出'} · ${fields['category']}',
     'profile' => '${fields['field']} · ${fields['note']}',
@@ -378,7 +386,7 @@ List<TrendPoint> trendPoints(
     if (matches) (grouped[entry.day] ??= []).add(entry);
   }
   ({double? value, bool partial}) summarize(List<Entry> rows) =>
-      bodyMetrics.containsKey(metric)
+      allBodyMetrics.containsKey(metric)
       ? (value: (rows.first.fields['value'] as num).toDouble(), partial: false)
       : totalFor(
           rows,

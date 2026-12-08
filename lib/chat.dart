@@ -490,7 +490,7 @@ class _ChatScreenState extends State<ChatScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(row['error'] ?? '消息待发送'),
+                  SelectableText(row['error'] ?? '消息待发送'),
                   Wrap(
                     spacing: 8,
                     children: [
@@ -510,6 +510,8 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             ),
           ),
+        if (row['reply'] != null && row['error'] != null)
+          SelectableText(row['error']),
         if (row['cost'] != null || row['balance'] != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
