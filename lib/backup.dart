@@ -21,6 +21,12 @@ class BackupRow {
 
   int get photoPosition => data['position'] as int? ?? 0;
 
+  bool get isRetiredMeasurement =>
+      type == 'record' &&
+      data['kind'] == 'body' &&
+      data['fields'] is Map &&
+      data['fields']['metric'] == 'thigh';
+
   Entry get record => Entry(
     id,
     data['kind'],
@@ -103,6 +109,7 @@ List<BackupRow> parseBackup(String source) {
         row[2] as String,
         jsonDecode(row[3] as String) as Map<String, dynamic>,
       );
+      if (item.isRetiredMeasurement) continue;
       item.validate();
       final position = item.type == 'photo' ? item.photoPosition : 0;
       if (!keys.add((item.type, item.id, position))) {
@@ -187,6 +194,7 @@ extension CsvBackup on Store {
     var inserted = 0;
     for (final type in _collections) {
       for (final row in rows.where((row) => row.type == type)) {
+        if (row.isRetiredMeasurement) continue;
         row.validate();
         final table = switch (type) {
           'record' => 'records',

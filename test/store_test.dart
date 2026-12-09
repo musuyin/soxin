@@ -13,9 +13,11 @@ import 'package:sqlite3/sqlite3.dart';
 
 void main() {
   test('body measurements keep their side and survive CSV restore', () async {
-    final source = Store(NativeDatabase.memory());
+    final temp = await Directory.systemTemp.createTemp('soxin-body-');
+    addTearDown(() => temp.delete(recursive: true));
+    final file = File('${temp.path}/diary.sqlite');
+    final source = Store(NativeDatabase(file));
     final restored = Store(NativeDatabase.memory());
-    addTearDown(source.close);
     addTearDown(restored.close);
     final day = DateTime(2026, 3, 2);
     const measurements = {
@@ -27,7 +29,6 @@ void main() {
       'left_calf': 35,
       'right_calf': 36,
       'arm': 30,
-      'thigh': 55,
     };
     for (final measurement in measurements.entries) {
       await source.saveEntry(
@@ -37,7 +38,34 @@ void main() {
         }),
       );
     }
-    await restored.importCsv(parseBackup(await source.exportCsv()));
+    await source.customStatement('''
+      INSERT INTO records
+      SELECT 'old-thigh', kind, day, json_set(fields, '\$.metric', 'thigh'),
+             revision, created, updated FROM records WHERE id = 'left_thigh'
+    ''');
+    final thread = await source.createConversation('Synthetic');
+    await source.addTurn('mixed', thread, 'Synthetic', '{}');
+    await source.finishTurn('mixed', 'Saved reply', [
+      for (final metric in ['thigh', 'left_thigh'])
+        Entry('proposal-$metric', 'body', dayKey(day), {
+          'metric': metric,
+          'value': 55,
+        }),
+    ]);
+    final backup = await source.exportCsv();
+    await source.customStatement('PRAGMA user_version = 4');
+    await source.close();
+    final upgraded = Store(NativeDatabase(file));
+    addTearDown(upgraded.close);
+    expect(
+      (await upgraded.entries(kind: 'body')).map((row) => row.id),
+      unorderedEquals(measurements.keys),
+    );
+    expect(
+      upgraded.pendingProposals(await upgraded.turn('mixed')).single.id,
+      'proposal-left_thigh',
+    );
+    await restored.importCsv(parseBackup(backup));
     final rows = await restored.entries(kind: 'body');
     expect(rows, hasLength(measurements.length));
     for (final measurement in measurements.entries) {
@@ -46,7 +74,13 @@ void main() {
         measurement.value,
       );
     }
-    expect(rows.singleWhere((row) => row.id == 'thigh').title, contains('未分侧'));
+    expect(rows.singleWhere((row) => row.id == 'arm').title, contains('未分侧'));
+    await expectLater(
+      restored.saveEntry(
+        Entry('retired', 'body', dayKey(day), {'metric': 'thigh', 'value': 55}),
+      ),
+      throwsFormatException,
+    );
   });
 
   test('retry history ends at the requested turn in a long thread', () async {
@@ -244,12 +278,13 @@ void main() {
     () async {
       final db = sqlite3.openInMemory();
       db.execute('''
+      CREATE TABLE records (id TEXT PRIMARY KEY NOT NULL, kind TEXT NOT NULL, fields TEXT NOT NULL);
       CREATE TABLE conversations (id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL, created TEXT NOT NULL);
       CREATE TABLE turns (id TEXT PRIMARY KEY NOT NULL, conversation TEXT NOT NULL REFERENCES conversations(id),
-        input TEXT NOT NULL, reply TEXT);
+        input TEXT NOT NULL, reply TEXT, proposals TEXT);
       CREATE TABLE photos (turn_id TEXT PRIMARY KEY NOT NULL, mime TEXT NOT NULL, bytes BLOB NOT NULL);
       INSERT INTO conversations VALUES ('legacy', 'Old chat', '2026-12-01T00:00:00Z');
-      INSERT INTO turns VALUES ('message', 'legacy', 'Test', 'Saved reply');
+      INSERT INTO turns VALUES ('message', 'legacy', 'Test', 'Saved reply', NULL);
       INSERT INTO photos VALUES ('message', 'image/png', X'010203');
       PRAGMA user_version = 1;
     ''');

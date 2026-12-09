@@ -14,7 +14,7 @@ Health charts share a range ending on the selected diary date. Choose 7 days, 30
 
 Finance totals integer minor units by month, currency, direction, and category. The Data tab shows read-only monthly income and expense donuts with the amount and share of each category. Category details retain the underlying entries. In-app finance changes go through confirmed model proposals. CSV restore and legacy import remain available. A legacy monthly total is allocated across its itemized amounts and an uncategorized remainder. If the itemized sum exceeds the total, the total stays uncategorized and the source breakdown remains attached for inspection.
 
-Shoulder width and left and right upper arm, thigh, and calf circumferences are separate centimetre measurements with independent trends. Historical arm and thigh values retain their original metric IDs and display without a side. Owners can assign a side when editing a historical record if they know it. CSV restore accepts both historical and new measurement IDs.
+Shoulder width and left and right upper arm, thigh, and calf circumferences are separate centimetre measurements with independent trends. Historical arm values display without a side and can be assigned a side when edited. The database upgrade deletes unsided thigh measurements and their stored proposals. CSV restore skips unsided thigh measurements.
 
 ## Chat
 

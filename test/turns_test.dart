@@ -247,6 +247,65 @@ void main() {
     },
   );
 
+  for (final repeatBlank in [false, true]) {
+    test(
+      'blank DeepSeek planner retries once (repeatBlank=$repeatBlank)',
+      () async {
+        final store = Store(NativeDatabase.memory());
+        addTearDown(store.close);
+        final thread = await store.createConversation('Synthetic');
+        await store.addTurn('blank', thread, 'Example', '{}');
+        final requests = <Map<String, dynamic>>[];
+        final api = ModelApi(
+          const ModelSettings.defaults(),
+          'fixture',
+          client: MockClient((request) async {
+            if (request.method == 'GET') return http.Response('{}', 200);
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            requests.add(body);
+            final output = switch (requests.length) {
+              1 => '   \n\n  ',
+              2 => repeatBlank ? '   ' : '{"queries":[]}',
+              3 => 'Synthetic reply',
+              _ => '{"proposals":[]}',
+            };
+            return http.Response(
+              jsonEncode({
+                'status': 'completed',
+                'output': [
+                  {
+                    'type': 'message',
+                    'content': [
+                      {'type': 'output_text', 'text': output},
+                    ],
+                  },
+                ],
+                'usage': {'input_tokens': 10, 'output_tokens': 5},
+              }),
+              200,
+            );
+          }),
+        );
+        await Turns(store, (_) async => api).run('blank');
+        final turn = await store.turn('blank');
+        expect(requests.length, repeatBlank ? 2 : 4);
+        expect(requests.first['text']['format']['type'], 'json_object');
+        expect(requests[1].containsKey('text'), isFalse);
+        expect(requests[1]['input'], requests.first['input']);
+        expect(requests[1]['reasoning'], {'effort': 'none'});
+        expect(turn['cost'], contains(repeatBlank ? '30 tokens' : '60 tokens'));
+        if (repeatBlank) {
+          expect(turn['reply'], isNull);
+          expect(turn['error'], contains('记忆检索失败'));
+          expect(turn['error'], contains('模型未返回内容'));
+        } else {
+          expect(turn['reply'], 'Synthetic reply');
+          expect(turn['error'], isNull);
+        }
+      },
+    );
+  }
+
   test('persists malformed provider output with the failing stage', () async {
     final store = Store(NativeDatabase.memory());
     addTearDown(store.close);

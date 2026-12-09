@@ -14,7 +14,7 @@ class Store extends GeneratedDatabase {
   Store(super.executor);
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
   @override
   Iterable<TableInfo> get allTables => const [];
 
@@ -68,6 +68,22 @@ class Store extends GeneratedDatabase {
         if (from < 4) {
           await customStatement('ALTER TABLE turns ADD COLUMN cost TEXT');
           await customStatement('ALTER TABLE turns ADD COLUMN balance TEXT');
+        }
+        if (from < 5) {
+          await customStatement("""
+            DELETE FROM records
+            WHERE kind = 'body' AND json_extract(fields, '\$.metric') = 'thigh'
+          """);
+          const retired =
+              "json_extract(value, '\$.kind') IS 'body' AND "
+              "json_extract(value, '\$.fields.metric') IS 'thigh'";
+          await customStatement('''
+            UPDATE turns SET proposals = (
+              SELECT json_group_array(json(value)) FROM json_each(turns.proposals)
+              WHERE NOT ($retired)
+            )
+            WHERE EXISTS (SELECT 1 FROM json_each(turns.proposals) WHERE $retired)
+          ''');
         }
       });
     },

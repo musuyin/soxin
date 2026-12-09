@@ -194,7 +194,7 @@ class Turns {
       '"currency":"CNY","category":"餐饮","metric":"weight"}]}. Each query covers at most 90 days. '
       'Allowed kinds: ${allowed.join(', ')}. Currency and category are optional finance filters. '
       'Metric is an optional body filter. Body metrics: ${allBodyMetrics.keys.join(', ')}. '
-      'The legacy arm and thigh values have no side. For both sides, query each side separately. '
+      'The legacy arm value has no side. For both sides, query each side separately. '
       'Omit filters unrelated to the request. '
       'For profile omit dates to retrieve current facts. If no data is needed return {"queries":[]}.',
       [...history, _user(input)],
@@ -311,7 +311,7 @@ class Turns {
       'sleep {start, end as local ISO timestamps, note} (day is wake date); '
       'body {metric: ${bodyMetrics.keys.join('|')}, value in cm (kg for weight), note}; '
       'Only save a side-specific body measurement when the side is supplied. '
-      'For edits, arm and thigh are historical measurements with no known side. '
+      'For edits, arm is a historical measurement with no known side. '
       'period {end as date, note}; finance {direction: income|expense, minor: integer minor units, currency, category, note}; '
       'For finances use exact currency minor units. A correction requires an existing record ID. '
       'When editing, leave unknown fields unchanged. '

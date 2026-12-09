@@ -21,7 +21,7 @@ const bodyMetrics = {
   'right_calf': '右小腿围',
 };
 
-const legacyBodyMetrics = {'arm': '上臂围（未分侧）', 'thigh': '大腿围（未分侧）'};
+const legacyBodyMetrics = {'arm': '上臂围（未分侧）'};
 const allBodyMetrics = {...bodyMetrics, ...legacyBodyMetrics};
 
 const mealMacros = {

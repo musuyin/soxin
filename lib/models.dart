@@ -217,6 +217,35 @@ class ModelApi implements MeteredModelProvider {
       body['max_tokens'] = 2048;
     }
     final connection = client ?? http.Client();
+    try {
+      final result = await _send(
+        connection,
+        body,
+        model,
+        json,
+        onStage,
+        retryBlank: responses && json,
+      );
+      if (result != null) return result;
+      // Some completed JSON-mode responses contain only whitespace.
+      body.remove('text');
+      body['instructions'] =
+          '$instructions\nReturn exactly one JSON object with no Markdown or commentary.';
+      return (await _send(connection, body, model, json, onStage))!;
+    } finally {
+      if (client == null) connection.close();
+    }
+  }
+
+  Future<String?> _send(
+    http.Client connection,
+    Map<String, Object?> body,
+    String model,
+    bool json,
+    void Function(ModelRequestStage)? onStage, {
+    bool retryBlank = false,
+  }) async {
+    final responses = settings.kind == ApiKind.deepseek;
     var responseInfo = '';
     var responseBody = '';
     var usage = const ModelUsage(null, null, null);
@@ -272,7 +301,10 @@ class ModelApi implements MeteredModelProvider {
         if (json && truncated) throw StateError('结构化响应超出输出上限');
         result = choice['message']['content'] as String;
       }
-      if (result.trim().isEmpty) throw StateError('模型未返回内容');
+      if (result.trim().isEmpty) {
+        if (retryBlank && data['status'] == 'completed') return null;
+        throw StateError('模型未返回内容');
+      }
       return truncated ? '${result.trim()}\n\n（回复已达模型输出上限。）' : result.trim();
     } on Object catch (error) {
       final details = [
@@ -285,7 +317,6 @@ class ModelApi implements MeteredModelProvider {
         key.isEmpty ? details : details.replaceAll(key, '[密钥已隐藏]'),
       );
     } finally {
-      if (client == null) connection.close();
       onUsage?.call(usage);
     }
   }
