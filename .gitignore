@@ -1,0 +1,18 @@
+# Local context, exports and credentials
+.local/
+.env*
+*.csv
+*.sqlite*
+*.db*
+*.log
+*.pem
+*.key
+*.local.*
+# Generated files
+node_modules/
+dist/
+.astro/
+.venv/
+__pycache__/
+.idea/
+.vscode/
